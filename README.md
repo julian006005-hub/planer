@@ -19,3 +19,19 @@ Moderner, extrem leichtgewichtiger Schulplaner für **Windows** (und vorbereitet
 ## Datenschutz
 
 Alle persönlichen Daten, Logins und Tokens werden **ausschließlich lokal** auf dem jeweiligen Gerät unter `%APPDATA%\de.planer.app\` gespeichert. Im Repository und in den Installern sind keinerlei Zugangsdaten enthalten.
+
+## Entwicklung & Release
+
+```bash
+npm install
+npm run tauri dev
+```
+
+Signiertes Windows-Release bauen:
+
+```powershell
+# Version in package.json & src-tauri/tauri.conf.json anpassen, dann:
+.\release.ps1 -Notes "Beschreibung der Änderungen"
+```
+
+Die 3 erzeugten Dateien (`*-setup.exe`, `*.sig`, `latest.json`) als neues GitHub-Release (`vX.Y.Z`) hochladen.

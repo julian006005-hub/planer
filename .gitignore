@@ -1,0 +1,25 @@
+# Dependencies & Build outputs
+node_modules/
+dist/
+dist-ssr/
+src-tauri/target/
+*.log
+
+# Private credentials, tokens & personal app data (NEVER commit!)
+credentials.json
+google_credentials.json
+google_token.json
+schulplaner_daten.json
+*.env
+.env*
+
+# Updater private signing keys (NEVER commit!)
+*.key
+*.pem
+*.sig
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

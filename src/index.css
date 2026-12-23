@@ -1,0 +1,262 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --accent: #6366f1;
+  --highlight: #8b5cf6;
+  --warn: #f43f5e;
+  --success: #10b981;
+
+  /* Light Mode (Notion / Linear inspiriert) */
+  --bg-app: #f7f7f8;
+  --bg-sidebar: #f1f1f3;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f2f5;
+  --bg-hover: #e9ebef;
+  --bg-active: #e5e7ec;
+
+  --border: rgba(15, 17, 21, 0.08);
+  --border-strong: rgba(15, 17, 21, 0.14);
+
+  --text-primary: #141518;
+  --text-secondary: #52555f;
+  --text-muted: #848894;
+
+  --slider-track: #e1e3e8;
+  --shadow-card: 0 1px 2px rgba(15, 17, 21, 0.04);
+  --shadow-pop: 0 12px 32px rgba(15, 17, 21, 0.12);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #0d0e11;
+  --bg-sidebar: #111216;
+  --bg-surface: #15161b;
+  --bg-subtle: #1b1d24;
+  --bg-hover: #21242d;
+  --bg-active: #232632;
+
+  --border: rgba(255, 255, 255, 0.065);
+  --border-strong: rgba(255, 255, 255, 0.12);
+
+  --text-primary: #f2f3f5;
+  --text-secondary: #a1a5b2;
+  --text-muted: #6c7080;
+
+  --slider-track: #262934;
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.025) inset;
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* Abgeleitete Akzent-, Highlight- und Warn-Flächen */
+:root {
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 30%, transparent);
+  --highlight-soft: color-mix(in srgb, var(--highlight) 12%, transparent);
+  --highlight-border: color-mix(in srgb, var(--highlight) 32%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 11%, transparent);
+  --warn-border: color-mix(in srgb, var(--warn) 32%, transparent);
+  --success-soft: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    font-family:
+      "Inter",
+      "Segoe UI Variable Text",
+      "Segoe UI",
+      -apple-system,
+      BlinkMacSystemFont,
+      Roboto,
+      sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Konsistente Trennlinien im Fächer-Überblick & Listen */
+.hairline-list > * + * {
+  border-top: 1px solid var(--border);
+}
+
+/* Einheitliche, ruhige Range-Slider in Dark & Light Mode */
+input[type="range"].clean-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--slider-track);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].clean-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--thumb-color, var(--accent));
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+input[type="range"].clean-range::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+input[type="range"].clean-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--thumb-color, var(--accent));
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Ruhige, schlanke Scrollbars (stabiler Platz verhindert Breiten-Zucken!) */
+main {
+  scrollbar-gutter: stable;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 132, 145, 0.24);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 132, 145, 0.42);
+}
+
+/* GPU-schonende Slide- & Mikro-Animationen (nur transform & opacity) */
+@keyframes pageEnter {
+  from {
+    opacity: 0.4;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes slideUpSoft {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes slideInTopRight {
+  from {
+    opacity: 0;
+    transform: translate3d(24px, -6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-page-enter {
+  animation: pageEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-in-right {
+  animation: slideInRight 230ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-up-soft {
+  animation: slideUpSoft 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-fade-in {
+  animation: fadeIn 180ms ease-out both;
+}
+
+.animate-toast-in {
+  animation: toastIn 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-top-right-in {
+  animation: slideInTopRight 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-page-enter,
+  .animate-slide-in-right,
+  .animate-slide-up-soft,
+  .animate-fade-in,
+  .animate-toast-in,
+  .animate-top-right-in {
+    animation: none;
+  }
+}
+
+/* Safe-area Insets für spätere Android-APK */
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

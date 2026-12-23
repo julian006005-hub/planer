@@ -1,0 +1,969 @@
+import { invoke } from "@tauri-apps/api/core";
+import {
+  CalendarClock,
+  Check,
+  ChevronDown,
+  Cloud,
+  Download,
+  GraduationCap,
+  HardDrive,
+  Loader2,
+  MapPin,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Sun,
+  Upload,
+} from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { CleanSelect } from "../components/CleanSelect";
+import { CleanTimePicker } from "../components/CleanTimePicker";
+import { SegmentedControl } from "../components/SegmentedControl";
+import { GERMAN_STATES, fetchHolidaysForState } from "../lib/holidays";
+import {
+  syncVpMobilReferenceWeek,
+  testCevexConnection,
+} from "../lib/liveSync";
+import { isTauriRuntime } from "../lib/persistence";
+import { checkForAppUpdate, type UpdateCheckResult } from "../lib/updater";
+import { usePlaner } from "../store/usePlanerStore";
+import type { ThemeMode } from "../types/planer";
+
+const ACCENT_PRESETS = ["#6366F1", "#3B82F6", "#10B981", "#64748B", "#0EA5E9"];
+const HIGHLIGHT_PRESETS = ["#8B5CF6", "#F59E0B", "#06B6D4", "#EC4899"];
+const WARN_PRESETS = ["#F43F5E", "#EF4444", "#EA580C", "#E11D48"];
+
+const MODE_OPTIONS = [
+  { value: "Dark" as ThemeMode, label: "Dark", icon: Moon },
+  { value: "Light" as ThemeMode, label: "Light", icon: Sun },
+  { value: "System" as ThemeMode, label: "System", icon: Monitor },
+];
+
+type ConnectionKey = "vpmobil" | "cevex" | "google" | "onedrive" | "holidays";
+
+interface ColorRowProps {
+  label: string;
+  description: string;
+  value: string;
+  presets: string[];
+  onChange: (hex: string) => void;
+}
+
+function ColorRow({
+  label,
+  description,
+  value,
+  presets,
+  onChange,
+}: ColorRowProps) {
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-4 border-t py-3.5 first:border-t-0 first:pt-0 last:pb-0"
+      style={{ borderColor: "var(--border)" }}
+    >
+      <div>
+        <div className="text-[13px] font-medium">{label}</div>
+        <div className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+          {description}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2">
+        {presets.map((hex) => {
+          const selected = value.toLowerCase() === hex.toLowerCase();
+          return (
+            <button
+              key={hex}
+              type="button"
+              onClick={() => onChange(hex)}
+              title={hex}
+              className="flex h-6 w-6 items-center justify-center rounded-full transition-transform hover:scale-110"
+              style={{
+                background: hex,
+                boxShadow: selected
+                  ? `0 0 0 2px var(--bg-surface), 0 0 0 3.5px ${hex}`
+                  : "none",
+              }}
+            >
+              {selected && (
+                <Check className="h-3 w-3 text-white" strokeWidth={2.5} />
+              )}
+            </button>
+          );
+        })}
+
+        <label
+          className="ml-1 inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          style={{
+            borderColor: "var(--border-strong)",
+            color: "var(--text-secondary)",
+          }}
+        >
+          <span
+            className="h-3 w-3 rounded-sm"
+            style={{ background: value }}
+          />
+          <span className="tabular-nums uppercase">{value}</span>
+          <input
+            type="color"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            className="sr-only"
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+interface ConnectionCardProps {
+  icon: typeof Cloud;
+  title: string;
+  statusText: string;
+  statusOk?: boolean;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}
+
+function ConnectionCard({
+  icon: Icon,
+  title,
+  statusText,
+  statusOk,
+  open,
+  onToggle,
+  children,
+}: ConnectionCardProps) {
+  return (
+    <div
+      className={`relative rounded-xl border transition-colors ${open ? "z-30" : "z-0"}`}
+      style={{
+        background: "var(--bg-app)",
+        borderColor: open ? "var(--accent-border)" : "var(--border)",
+      }}
+    >
+      <button
+        type="button"
+        onClick={onToggle}
+        className={`flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)] sm:flex-nowrap ${
+          open ? "rounded-t-xl" : "rounded-xl"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <div
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+            style={{
+              background: open ? "var(--accent-soft)" : "var(--bg-subtle)",
+              color: open ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            <Icon className="h-4 w-4" strokeWidth={1.85} />
+          </div>
+          <span className="text-[13.5px] font-medium sm:truncate">{title}</span>
+        </div>
+
+        <div className="ml-auto flex shrink-0 items-center gap-2.5">
+          <span
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium"
+            style={{
+              background: statusOk
+                ? "var(--success-soft)"
+                : "var(--bg-subtle)",
+              color: statusOk ? "var(--success)" : "var(--text-muted)",
+            }}
+          >
+            <span
+              className="h-1.5 w-1.5 rounded-full"
+              style={{
+                background: statusOk ? "var(--success)" : "var(--text-muted)",
+              }}
+            />
+            {statusText}
+          </span>
+          <ChevronDown
+            className={`h-4 w-4 transition-transform duration-200 ${
+              open ? "rotate-180" : ""
+            }`}
+            style={{ color: "var(--text-muted)" }}
+          />
+        </div>
+      </button>
+
+      {open && (
+        <div
+          className="animate-slide-up-soft border-t px-4 py-4"
+          style={{ borderColor: "var(--border)" }}
+        >
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  const { data, appInfo, updateSetting, resetDemoData, showToast } =
+    usePlaner();
+  const s = data.einstellungen;
+
+  const [openCard, setOpenCard] = useState<ConnectionKey | null>(null);
+  const toggleCard = (key: ConnectionKey) =>
+    setOpenCard((prev) => (prev === key ? null : key));
+
+  const vpPass = s.vp_pass ?? "";
+  const cevexPass = s.cevex_pass ?? "";
+  const [vpBusy, setVpBusy] = useState(false);
+  const [cevexBusy, setCevexBusy] = useState(false);
+  const [holidayBusy, setHolidayBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  const [vpStatus, setVpStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [cevexStatus, setCevexStatus] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [googleState, setGoogleState] = useState<{
+    hasCredentials: boolean;
+    connected: boolean;
+  }>({ hasCredentials: false, connected: false });
+
+  const [oneDriveState, setOneDriveState] = useState<{
+    connected: boolean;
+    rootPath: string | null;
+  }>({ connected: false, rootPath: null });
+
+  const googleFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    invoke<{ hasCredentials: boolean; connected: boolean }>("google_status")
+      .then((res) => setGoogleState(res))
+      .catch(() => {});
+    invoke<{ connected: boolean; rootPath: string | null }>("onedrive_status")
+      .then((res) => setOneDriveState(res))
+      .catch(() => {});
+  }, []);
+
+  const handleTestVpMobil = async () => {
+    setVpBusy(true);
+    setVpStatus(null);
+    const res = await syncVpMobilReferenceWeek(
+      s.vp_schulnummer,
+      s.vp_user,
+      vpPass,
+      s.vp_klasse,
+      s.vp_hidden_courses
+    );
+    setVpBusy(false);
+    setVpStatus({ ok: res.ok, text: res.message });
+    if (res.ok) {
+      if (res.knownCourses && res.knownCourses.length > 0) {
+        updateSetting("vp_known_courses", res.knownCourses);
+      }
+      if (res.standardPlan && Object.keys(res.standardPlan).length > 0) {
+        updateSetting("vp_standard_plan", res.standardPlan);
+      }
+      if (res.liveDays && Object.keys(res.liveDays).length > 0) {
+        updateSetting("vp_live_days", { ...(s.vp_live_days ?? {}), ...res.liveDays });
+      }
+      showToast(res.message, "success");
+    } else {
+      showToast(res.message, "warn");
+    }
+  };
+
+  const handleTestCevex = async () => {
+    setCevexBusy(true);
+    setCevexStatus(null);
+    const res = await testCevexConnection(s.cevex_url, s.cevex_user, cevexPass);
+    setCevexBusy(false);
+    setCevexStatus({ ok: res.ok, text: res.message });
+    showToast(res.message, res.ok ? "success" : "warn");
+  };
+
+  const handleSelectBundesland = async (code: string) => {
+    updateSetting("bundesland", code);
+    setHolidayBusy(true);
+    const res = await fetchHolidaysForState(code);
+    setHolidayBusy(false);
+    if (res.ok) {
+      updateSetting("cached_holidays", res.holidays);
+      showToast(res.message, "success");
+    } else {
+      showToast(res.message, "warn");
+    }
+  };
+
+  const handleImportGoogleCreds = async (file: File) => {
+    if (!isTauriRuntime()) {
+      showToast("Google OAuth ist in der Desktop-App verfügbar.", "warn");
+      return;
+    }
+    try {
+      const json = await file.text();
+      const status = await invoke<{ hasCredentials: boolean; connected: boolean }>(
+        "google_save_credentials",
+        { json }
+      );
+      setGoogleState(status);
+      showToast("credentials.json gespeichert.", "success");
+    } catch (err) {
+      showToast(String(err), "warn");
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    if (!isTauriRuntime()) {
+      showToast("Bitte starte die Desktop-App für den Google-Login.", "warn");
+      return;
+    }
+    setGoogleBusy(true);
+    try {
+      const hint = s.saved_connections?.google_email?.trim() || null;
+      const status = await invoke<{ hasCredentials: boolean; connected: boolean }>(
+        "google_login",
+        { loginHint: hint }
+      );
+      setGoogleState(status);
+      showToast("Erfolgreich mit Google verbunden!", "success");
+    } catch (err) {
+      showToast(String(err), "warn");
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
+  const handleGoogleDisconnect = async () => {
+    try {
+      await invoke("google_disconnect");
+      setGoogleState((prev) => ({ ...prev, connected: false }));
+      showToast("Google getrennt.");
+    } catch (err) {
+      showToast(String(err), "warn");
+    }
+  };
+
+  const daysPct = ((s.warn_tage_arbeit - 1) / (21 - 1)) * 100;
+  const ptsPct = ((s.warn_notenpunkte - 1) / (12 - 1)) * 100;
+
+  const activeStateLabel =
+    GERMAN_STATES.find((st) => st.value === s.bundesland)?.label ?? "Nicht gewählt";
+
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [pendingUpdate, setPendingUpdate] = useState<UpdateCheckResult | null>(null);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateMsg(null);
+    const res = await checkForAppUpdate();
+    setCheckingUpdate(false);
+    if (res.available && res.version) {
+      setPendingUpdate(res);
+      setUpdateMsg(`Neue Version v${res.version} verfügbar!`);
+    } else if (res.error) {
+      setPendingUpdate(null);
+      if (res.error.includes("404") || res.error.toLowerCase().includes("not found")) {
+        setUpdateMsg("Du nutzt die aktuelle Version (noch kein GitHub-Release veröffentlicht).");
+      } else {
+        setUpdateMsg("Konnte gerade nicht auf Updates prüfen (offline oder kein Release).");
+      }
+    } else {
+      setPendingUpdate(null);
+      setUpdateMsg("Du nutzt bereits die neueste Version.");
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!pendingUpdate?.install) return;
+    setInstallingUpdate(true);
+    setUpdateProgress(0);
+    try {
+      await pendingUpdate.install((pct) => setUpdateProgress(pct));
+    } catch (err) {
+      setInstallingUpdate(false);
+      showToast(`Update fehlgeschlagen: ${String(err)}`, "warn");
+    }
+  };
+
+  return (
+    <div className="animate-page-enter mx-auto w-full max-w-[1040px] px-5 pt-6 pb-24 md:px-8 xl:px-12 md:pt-8 md:pb-12">
+      <header>
+        <h1 className="text-[24px] font-semibold tracking-[-0.025em] md:text-[26px]">
+          Einstellungen
+        </h1>
+        <p
+          className="mt-0.5 text-[13.5px]"
+          style={{ color: "var(--text-secondary)" }}
+        >
+          Erscheinungsbild, Warnschwellen und Verbindungen.
+        </p>
+      </header>
+
+      {/* Verbindungen – kompakt zugeklappt, erst per Klick aufklappbar */}
+      <section
+        className="mt-6 rounded-xl border p-5"
+        style={{
+          background: "var(--bg-surface)",
+          borderColor: "var(--border)",
+          boxShadow: "var(--shadow-card)",
+        }}
+      >
+        <h2 className="mb-3.5 text-[14px] font-semibold">
+          Gespeicherte Verbindungen &amp; Logins
+        </h2>
+
+        <div className="space-y-2">
+          {/* VpMobil24 */}
+          <ConnectionCard
+            icon={CalendarClock}
+            title="VpMobil24"
+            statusText={s.vp_schulnummer ? `Schule ${s.vp_schulnummer}` : "Offen"}
+            statusOk={Boolean(s.vp_schulnummer && s.vp_klasse)}
+            open={openCard === "vpmobil"}
+            onToggle={() => toggleCard("vpmobil")}
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <input
+                type="text"
+                placeholder="Schulnummer (z. B. 10001234)"
+                value={s.vp_schulnummer}
+                onChange={(e) => updateSetting("vp_schulnummer", e.target.value)}
+                className="rounded-lg border px-3 py-2 text-[12.5px] tabular-nums outline-none focus:border-[var(--accent)]"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <input
+                type="text"
+                placeholder="Klasse / Jahrgang (z. B. 11)"
+                value={s.vp_klasse}
+                onChange={(e) => updateSetting("vp_klasse", e.target.value)}
+                className="rounded-lg border px-3 py-2 text-[12.5px] outline-none focus:border-[var(--accent)]"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <input
+                type="text"
+                placeholder="Benutzername (meist schueler)"
+                value={s.vp_user}
+                onChange={(e) => updateSetting("vp_user", e.target.value)}
+                className="rounded-lg border px-3 py-2 text-[12.5px] outline-none focus:border-[var(--accent)]"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <input
+                type="password"
+                placeholder="Passwort"
+                value={vpPass}
+                onChange={(e) => updateSetting("vp_pass", e.target.value)}
+                className="rounded-lg border px-3 py-2 text-[12.5px] outline-none focus:border-[var(--accent)]"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={vpBusy}
+                onClick={handleTestVpMobil}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                style={{ background: "var(--accent)" }}
+              >
+                {vpBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Verbinden &amp; Plan laden
+              </button>
+              {vpStatus && (
+                <span
+                  className="text-[12px]"
+                  style={{ color: vpStatus.ok ? "var(--success)" : "var(--warn)" }}
+                >
+                  {vpStatus.text}
+                </span>
+              )}
+            </div>
+          </ConnectionCard>
+
+          {/* Cevex */}
+          <ConnectionCard
+            icon={GraduationCap}
+            title="Cevex (Noten)"
+            statusText={s.cevex_user ? s.cevex_user : "Offen"}
+            statusOk={Boolean(s.cevex_url && s.cevex_user)}
+            open={openCard === "cevex"}
+            onToggle={() => toggleCard("cevex")}
+          >
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <input
+                type="url"
+                placeholder="Cevex URL (https://homeinfopoint.de/...)"
+                value={s.cevex_url}
+                onChange={(e) => updateSetting("cevex_url", e.target.value)}
+                className="rounded-lg border px-3 py-2 text-[12.5px] outline-none focus:border-[var(--accent)] sm:col-span-2"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <input
+                type="text"
+                placeholder="Benutzername"
+                value={s.cevex_user}
+                onChange={(e) => updateSetting("cevex_user", e.target.value)}
+                className="rounded-lg border px-3 py-2 text-[12.5px] outline-none focus:border-[var(--accent)]"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <input
+                type="password"
+                placeholder="Passwort"
+                value={cevexPass}
+                onChange={(e) => updateSetting("cevex_pass", e.target.value)}
+                className="rounded-lg border px-3 py-2 text-[12.5px] outline-none focus:border-[var(--accent)]"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+              />
+              <div className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-[12px]"
+                style={{ background: "var(--bg-surface)", borderColor: "var(--border)" }}
+              >
+                <span>Sync-Uhrzeit</span>
+                <CleanTimePicker
+                  value={s.cevex_sync_time ?? "19:00"}
+                  onChange={(val) => updateSetting("cevex_sync_time", val)}
+                  className="w-[100px]"
+                  align="right"
+                />
+              </div>
+              <label className="flex cursor-pointer items-center justify-between rounded-lg border px-3 py-2 text-[12px]"
+                style={{ background: "var(--bg-surface)", borderColor: "var(--border)" }}
+              >
+                <span>Beim Öffnen syncen</span>
+                <input
+                  type="checkbox"
+                  checked={s.cevex_sync_on_open ?? true}
+                  onChange={(e) => updateSetting("cevex_sync_on_open", e.target.checked)}
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+              </label>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={cevexBusy}
+                onClick={handleTestCevex}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text-primary)",
+                }}
+              >
+                {cevexBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Verbindung prüfen
+              </button>
+              {cevexStatus && (
+                <span
+                  className="text-[12px]"
+                  style={{ color: cevexStatus.ok ? "var(--success)" : "var(--warn)" }}
+                >
+                  {cevexStatus.text}
+                </span>
+              )}
+            </div>
+          </ConnectionCard>
+
+          {/* Google Kalender & Drive */}
+          <ConnectionCard
+            icon={Cloud}
+            title="Google (Kalender & Drive)"
+            statusText={
+              googleState.connected
+                ? "Verbunden"
+                : googleState.hasCredentials
+                  ? "Bereit zum Login"
+                  : "Nicht verbunden"
+            }
+            statusOk={googleState.connected}
+            open={openCard === "google"}
+            onToggle={() => toggleCard("google")}
+          >
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="email"
+                  placeholder="Google E-Mail (optional, für Vorauswahl)"
+                  value={s.saved_connections?.google_email ?? ""}
+                  onChange={(e) =>
+                    updateSetting("saved_connections", {
+                      ...s.saved_connections,
+                      google_email: e.target.value,
+                    })
+                  }
+                  className="min-w-[220px] flex-1 rounded-lg border px-3 py-2 text-[12.5px] outline-none focus:border-[var(--accent)]"
+                  style={{
+                    background: "var(--bg-surface)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-primary)",
+                  }}
+                />
+                {!googleState.connected && (
+                  <button
+                    type="button"
+                    disabled={googleBusy}
+                    onClick={handleGoogleLogin}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[12.5px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                    style={{ background: "var(--accent)" }}
+                  >
+                    {googleBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Mit Google anmelden
+                  </button>
+                )}
+                {googleState.connected && (
+                  <button
+                    type="button"
+                    onClick={handleGoogleDisconnect}
+                    className="rounded-lg border px-3 py-2 text-[12px] font-medium transition-colors hover:bg-[var(--warn-soft)]"
+                    style={{ borderColor: "var(--warn-border)", color: "var(--warn)" }}
+                  >
+                    Trennen
+                  </button>
+                )}
+              </div>
+
+              {!googleState.hasCredentials && !googleState.connected && (
+                <div className="flex flex-wrap items-center gap-2 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                  <span>Einmalig nötig:</span>
+                  <button
+                    type="button"
+                    onClick={() => googleFileRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      background: "var(--bg-surface)",
+                      borderColor: "var(--border-strong)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    <Upload className="h-3 w-3" />
+                    credentials.json wählen
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={googleFileRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleImportGoogleCreds(f);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+          </ConnectionCard>
+
+          {/* OneDrive */}
+          <ConnectionCard
+            icon={HardDrive}
+            title="OneDrive"
+            statusText={oneDriveState.connected ? "Verbunden" : "Wird erkannt"}
+            statusOk={oneDriveState.connected}
+            open={openCard === "onedrive"}
+            onToggle={() => toggleCard("onedrive")}
+          >
+            <div className="text-[12.5px]" style={{ color: "var(--text-secondary)" }}>
+              {oneDriveState.connected && oneDriveState.rootPath
+                ? `Lokaler Ordner aktiv: ${oneDriveState.rootPath}`
+                : "OneDrive wird in der Desktop-App automatisch über deinen Windows-OneDrive-Ordner eingebunden."}
+            </div>
+          </ConnectionCard>
+
+          {/* Bundesland & Ferien */}
+          <ConnectionCard
+            icon={MapPin}
+            title="Bundesland & Ferien"
+            statusText={activeStateLabel}
+            statusOk={Boolean(s.cached_holidays && s.cached_holidays.length > 0)}
+            open={openCard === "holidays"}
+            onToggle={() => toggleCard("holidays")}
+          >
+            <div className="flex flex-wrap items-center gap-3">
+              <CleanSelect
+                value={s.bundesland ?? ""}
+                placeholder="Bundesland wählen…"
+                options={GERMAN_STATES}
+                onChange={handleSelectBundesland}
+                className="w-full sm:w-[260px]"
+              />
+              {holidayBusy && (
+                <Loader2
+                  className="h-4 w-4 animate-spin"
+                  style={{ color: "var(--accent)" }}
+                />
+              )}
+            </div>
+          </ConnectionCard>
+        </div>
+      </section>
+
+      {/* Erscheinungsbild */}
+      <section
+        className="mt-4 rounded-xl border p-5"
+        style={{
+          background: "var(--bg-surface)",
+          borderColor: "var(--border)",
+          boxShadow: "var(--shadow-card)",
+        }}
+      >
+        <h2 className="text-[14px] font-semibold">
+          Erscheinungsbild &amp; Farben
+        </h2>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-4 pb-3.5">
+          <div>
+            <div className="text-[13px] font-medium">Farbmodus</div>
+            <div className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+              Dark, Light oder automatisch nach System.
+            </div>
+          </div>
+
+          <SegmentedControl
+            size="sm"
+            options={MODE_OPTIONS}
+            value={s.theme_mode}
+            onChange={(mode) => {
+              updateSetting("theme_mode", mode);
+              showToast(`${mode}-Mode aktiviert.`);
+            }}
+          />
+        </div>
+
+        <ColorRow
+          label="Akzentfarbe"
+          description="Buttons, Fortschritt & Navigation."
+          value={s.accent_color}
+          presets={ACCENT_PRESETS}
+          onChange={(hex) => {
+            updateSetting("accent_color", hex);
+            showToast("Akzentfarbe aktualisiert.");
+          }}
+        />
+        <ColorRow
+          label="Highlight-Farbe"
+          description="Klausuren, Abgaben & Termine."
+          value={s.highlight_color}
+          presets={HIGHLIGHT_PRESETS}
+          onChange={(hex) => {
+            updateSetting("highlight_color", hex);
+            showToast("Highlight-Farbe aktualisiert.");
+          }}
+        />
+        <ColorRow
+          label="Warnfarbe"
+          description="Unterkurse & Ausfälle."
+          value={s.warn_color}
+          presets={WARN_PRESETS}
+          onChange={(hex) => {
+            updateSetting("warn_color", hex);
+            showToast("Warnfarbe aktualisiert.", "warn");
+          }}
+        />
+      </section>
+
+      {/* Warnschwellen */}
+      <section
+        className="mt-4 rounded-xl border p-5"
+        style={{
+          background: "var(--bg-surface)",
+          borderColor: "var(--border)",
+          boxShadow: "var(--shadow-card)",
+        }}
+      >
+        <h2 className="text-[14px] font-semibold">Persönliche Warnschwellen</h2>
+
+        <div className="mt-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <label htmlFor="warn-days" className="text-[13px] font-medium">
+              Vor Klausuren/Arbeiten warnen (Tage vorher)
+            </label>
+            <div className="flex items-center gap-2.5">
+              <input
+                id="warn-days"
+                type="range"
+                min={1}
+                max={21}
+                step={1}
+                value={s.warn_tage_arbeit}
+                onChange={(e) =>
+                  updateSetting("warn_tage_arbeit", Number(e.target.value))
+                }
+                className="clean-range w-36"
+                style={
+                  {
+                    "--thumb-color": "var(--accent)",
+                    background: `linear-gradient(to right, var(--accent) 0%, var(--accent) ${daysPct}%, var(--slider-track) ${daysPct}%, var(--slider-track) 100%)`,
+                  } as CSSProperties
+                }
+              />
+              <span
+                className="w-16 rounded-md border px-2 py-1 text-center text-[12px] font-semibold tabular-nums"
+                style={{
+                  background: "var(--bg-subtle)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                {s.warn_tage_arbeit} T.
+              </span>
+            </div>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-t pt-4"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <label htmlFor="warn-points" className="text-[13px] font-medium">
+              Warnung wenn Fachschnitt unter (Punkte)
+            </label>
+            <div className="flex items-center gap-2.5">
+              <input
+                id="warn-points"
+                type="range"
+                min={1}
+                max={12}
+                step={0.5}
+                value={s.warn_notenpunkte}
+                onChange={(e) =>
+                  updateSetting("warn_notenpunkte", Number(e.target.value))
+                }
+                className="clean-range w-36"
+                style={
+                  {
+                    "--thumb-color": "var(--warn)",
+                    background: `linear-gradient(to right, var(--warn) 0%, var(--warn) ${ptsPct}%, var(--slider-track) ${ptsPct}%, var(--slider-track) 100%)`,
+                  } as CSSProperties
+                }
+              />
+              <span
+                className="w-16 rounded-md border px-2 py-1 text-center text-[12px] font-semibold tabular-nums"
+                style={{
+                  background: "var(--bg-subtle)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                {s.warn_notenpunkte.toFixed(1)} P
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Laufzeit-, Update- & Speicherinfo */}
+      <section
+        className="mt-4 rounded-xl border p-5"
+        style={{
+          background: "var(--bg-surface)",
+          borderColor: pendingUpdate?.available ? "var(--accent-border)" : "var(--border)",
+          boxShadow: "var(--shadow-card)",
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium">
+              {appInfo
+                ? `${appInfo.name} v${appInfo.version} · ${appInfo.platform}`
+                : "Browser-Vorschau"}
+            </div>
+            <div
+              className="mt-0.5 truncate text-[11.5px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {appInfo ? appInfo.dataPath : "Lokal im Browser gespeichert."}
+            </div>
+            {updateMsg && (
+              <div
+                className="mt-1.5 text-[12px] font-medium"
+                style={{
+                  color: pendingUpdate?.available ? "var(--accent)" : "var(--text-secondary)",
+                }}
+              >
+                {updateMsg}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {pendingUpdate?.available ? (
+              <button
+                type="button"
+                disabled={installingUpdate}
+                onClick={() => void handleInstallUpdate()}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                style={{ background: "var(--accent)" }}
+              >
+                {installingUpdate ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {installingUpdate
+                  ? `Lädt… ${updateProgress}%`
+                  : `v${pendingUpdate.version} installieren`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={() => void handleCheckUpdate()}
+                className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                style={{
+                  borderColor: "var(--border-strong)",
+                  color: "var(--text-secondary)",
+                }}
+              >
+                {checkingUpdate ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {checkingUpdate ? "Prüft…" : "Nach Updates suchen"}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={resetDemoData}
+              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                borderColor: "var(--border-strong)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Alle Daten leeren
+            </button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

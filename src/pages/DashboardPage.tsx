@@ -1,0 +1,1501 @@
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Bell,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  Coffee,
+  EyeOff,
+  GripVertical,
+  LayoutGrid,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CleanSelect } from "../components/CleanSelect";
+import {
+  buildDayTimeline,
+  formatCourseDisplay,
+  formatGermanFullDate,
+  getCancellationBadgeLabel,
+  isLessonCancelled,
+  mergeLiveWithStandardCancellations,
+  toIsoDate,
+  toPlanWeekdayKey,
+} from "../lib/schedule";
+import { findHolidayForDate } from "../lib/holidays";
+import {
+  computeDashboardMetrics,
+  daysUntil,
+  formatCountdown,
+  formatShortDate,
+  punkteZuNote,
+} from "../lib/scoring";
+import { usePlaner } from "../store/usePlanerStore";
+import type {
+  DashboardFocusConfig,
+  DashboardModuleId,
+  DashboardWidgetConfig,
+  PageId,
+} from "../types/planer";
+
+interface DashboardPageProps {
+  onNavigate: (page: PageId) => void;
+  onSelectSubject?: (fach: string) => void;
+}
+
+const WIDGET_LABELS: Record<DashboardModuleId, string> = {
+  kpi_avg: "Gesamtschnitt",
+  kpi_focus: "Fokus / Klausur",
+  kpi_warn: "Warnungen-Zähler",
+  warnings: "Hinweise & Warnungen",
+  subjects: "Fächer-Überblick",
+  today: "Heute im Plan",
+};
+
+const DEFAULT_WIDGETS: DashboardWidgetConfig[] = [
+  { id: "kpi_avg", span: 4, visible: true },
+  { id: "kpi_focus", span: 4, visible: true },
+  { id: "kpi_warn", span: 4, visible: true },
+  { id: "warnings", span: 7, visible: true },
+  { id: "subjects", span: 7, visible: true },
+  { id: "today", span: 5, visible: true },
+];
+
+function spanToGridClass(span: number): string {
+  const clamped = Math.max(3, Math.min(12, Math.round(span)));
+  switch (clamped) {
+    case 3:
+      return "col-span-12 sm:col-span-6 lg:col-span-3";
+    case 4:
+      return "col-span-12 sm:col-span-6 lg:col-span-4";
+    case 5:
+      return "col-span-12 lg:col-span-5";
+    case 6:
+      return "col-span-12 md:col-span-6";
+    case 7:
+      return "col-span-12 lg:col-span-7";
+    case 8:
+      return "col-span-12 lg:col-span-8";
+    case 9:
+      return "col-span-12 lg:col-span-9";
+    case 10:
+      return "col-span-12 lg:col-span-10";
+    case 11:
+      return "col-span-12 lg:col-span-11";
+    default:
+      return "col-span-12";
+  }
+}
+
+const FOCUS_MODES: { value: DashboardFocusConfig["mode"]; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "reminder", label: "Erinnerung" },
+  { value: "subject", label: "Fach" },
+  { value: "type", label: "Typ" },
+  { value: "custom", label: "Eigener Text" },
+];
+
+const TYPE_OPTIONS = [
+  { value: "Klausur", label: "Klausur" },
+  { value: "Test", label: "Test" },
+  { value: "Abgabe", label: "Abgabe" },
+  { value: "Referat", label: "Referat" },
+  { value: "Erinnerung", label: "Erinnerung" },
+  { value: "Bemerkung", label: "Bemerkung" },
+];
+
+export function DashboardPage({
+  onNavigate,
+  onSelectSubject,
+}: DashboardPageProps) {
+  const { data, isPreviewData, updateSetting, showToast } = usePlaner();
+  const {
+    warn_tage_arbeit,
+    warn_notenpunkte,
+    vp_standard_plan,
+    vp_hidden_courses,
+    dashboard_focus,
+    dashboard_widgets,
+  } = data.einstellungen;
+
+  const focus: DashboardFocusConfig = dashboard_focus ?? { mode: "auto" };
+
+  const widgets: DashboardWidgetConfig[] = useMemo(() => {
+    if (
+      Array.isArray(dashboard_widgets) &&
+      dashboard_widgets.length === DEFAULT_WIDGETS.length
+    ) {
+      return dashboard_widgets;
+    }
+    return DEFAULT_WIDGETS;
+  }, [dashboard_widgets]);
+
+  const isDefaultLayout = useMemo(() => {
+    return widgets.every((w, i) => {
+      const def = DEFAULT_WIDGETS[i];
+      return (
+        w.id === def.id &&
+        w.span === def.span &&
+        w.visible === def.visible &&
+        !w.minHeight
+      );
+    });
+  }, [widgets]);
+
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [arrangeMode, setArrangeMode] = useState(false);
+  const [draggingId, setDraggingId] = useState<DashboardModuleId | null>(null);
+  const [dragOverId, setDragOverId] = useState<DashboardModuleId | null>(null);
+  const [resizingState, setResizingState] = useState<{
+    id: DashboardModuleId;
+    span: number;
+    height: number;
+  } | null>(null);
+
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!focusOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        popoverRef.current &&
+        !popoverRef.current.contains(e.target as Node)
+      ) {
+        setFocusOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFocusOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [focusOpen]);
+
+  const today = useMemo(() => new Date(), []);
+  const todayIso = toIsoDate(today);
+
+  const metrics = useMemo(
+    () =>
+      computeDashboardMetrics(
+        data.termine,
+        data.noten,
+        warn_tage_arbeit,
+        warn_notenpunkte
+      ),
+    [data.termine, data.noten, warn_tage_arbeit, warn_notenpunkte]
+  );
+
+  // "Wichtige Hinweise & Warnungen": nächste 2–3 anstehende Termine + aktive Unterkurs-Warnungen
+  const upcomingDayHints = useMemo(() => {
+    const future = data.termine
+      .map((t) => ({ t, diff: daysUntil(t.datum) }))
+      .filter(
+        (x): x is { t: typeof x.t; diff: number } =>
+          x.diff !== null && x.diff >= 1 && x.diff <= Math.max(warn_tage_arbeit, 7)
+      )
+      .sort((a, b) => {
+        if (a.diff !== b.diff) return a.diff - b.diff;
+        return (a.t.start || "99:99").localeCompare(b.t.start || "99:99");
+      })
+      .slice(0, 3);
+
+    const label =
+      future.length === 0
+        ? "Nächste Tage"
+        : future[0].diff === 1
+          ? "Ab morgen"
+          : `Nächste ${Math.max(warn_tage_arbeit, 7)} T.`;
+
+    return {
+      dayLabel: label,
+      items: future.map((x) => ({
+        termin: x.t,
+        badge: formatCountdown(x.diff),
+      })),
+    };
+  }, [data.termine, warn_tage_arbeit]);
+
+  const gradeWarnings = useMemo(
+    () => metrics.warnings.filter((w) => w.kind === "grade"),
+    [metrics.warnings]
+  );
+
+  const totalHintCount = upcomingDayHints.items.length + gradeWarnings.length;
+
+  const allSubjects = useMemo(() => {
+    const s = new Set<string>();
+    for (const n of data.noten) if (n.fach) s.add(n.fach);
+    for (const t of data.termine)
+      if (t.fach && t.fach !== "Allgemein" && t.fach !== "Pause") s.add(t.fach);
+    return Array.from(s).sort((a, b) => a.localeCompare(b, "de"));
+  }, [data.noten, data.termine]);
+
+  const focusCard = useMemo(() => {
+    const sortedFuture = [...data.termine]
+      .map((t) => ({ termin: t, days: daysUntil(t.datum) }))
+      .filter(
+        (x): x is { termin: typeof x.termin; days: number } =>
+          x.days !== null && x.days >= 0
+      )
+      .sort((a, b) =>
+        `${a.termin.datum} ${a.termin.start}`.localeCompare(
+          `${b.termin.datum} ${b.termin.start}`
+        )
+      );
+
+    if (focus.mode === "custom") {
+      return {
+        label: focus.customLabel?.trim() || "Mein Fokus",
+        badge: null as string | null,
+        value: focus.customValue?.trim() || "Frei anpassbar",
+        sub:
+          focus.customSub?.trim() ||
+          "Klicke auf das Symbol oben rechts zum Bearbeiten.",
+        isReminder: false,
+      };
+    }
+
+    if (focus.mode === "reminder") {
+      const reminders = sortedFuture.filter(
+        (x) =>
+          x.termin.typ.toLowerCase() === "erinnerung" || x.termin.wichtig
+      );
+      const best =
+        reminders.find((x) => x.termin.typ.toLowerCase() === "erinnerung") ??
+        reminders[0];
+      return {
+        label: "Erinnerung",
+        badge: best ? formatCountdown(best.days) : null,
+        value: best ? best.termin.titel : "Keine Erinnerung",
+        sub: best
+          ? `${best.termin.typ}${best.termin.start ? ` · ${best.termin.start}` : ""} · ${formatShortDate(best.termin.datum)}`
+          : "Alles erledigt – keine offene Erinnerung.",
+        isReminder: true,
+      };
+    }
+
+    if (focus.mode === "subject" && focus.subject) {
+      const match = sortedFuture.find(
+        (x) => x.termin.fach.toLowerCase() === focus.subject!.toLowerCase()
+      );
+      return {
+        label: `Fokus · ${focus.subject}`,
+        badge: match ? formatCountdown(match.days) : null,
+        value: match ? match.termin.titel : "Kein Termin",
+        sub: match
+          ? `${match.termin.typ} · ${formatShortDate(match.termin.datum)}${match.termin.start ? ` · ${match.termin.start}` : ""}`
+          : `Aktuell nichts Offenes in ${focus.subject}.`,
+        isReminder: false,
+      };
+    }
+
+    if (focus.mode === "type" && focus.typeFilter) {
+      const match = sortedFuture.find(
+        (x) => x.termin.typ.toLowerCase() === focus.typeFilter!.toLowerCase()
+      );
+      return {
+        label: `Nächste/r ${focus.typeFilter}`,
+        badge: match ? formatCountdown(match.days) : null,
+        value: match ? match.termin.fach : "Keine geplant",
+        sub: match
+          ? `${match.termin.titel} · ${formatShortDate(match.termin.datum)}`
+          : `Keine offenen Einträge vom Typ „${focus.typeFilter}“.`,
+        isReminder: match?.termin.typ.toLowerCase() === "erinnerung",
+      };
+    }
+
+    if (metrics.nextExam) {
+      return {
+        label: "Nächste Klausur",
+        badge: formatCountdown(metrics.nextExam.days),
+        value: metrics.nextExam.termin.fach,
+        sub: `${metrics.nextExam.termin.typ} · ${formatShortDate(metrics.nextExam.termin.datum)}${metrics.nextExam.termin.start ? ` · ${metrics.nextExam.termin.start}` : ""}`,
+        isReminder: false,
+      };
+    }
+
+    return {
+      label: "Nächste Klausur",
+      badge: null,
+      value: "Keine geplant",
+      sub: "Kein wichtiger Termin offen.",
+      isReminder: false,
+    };
+  }, [focus, data.termine, metrics.nextExam]);
+
+  const previewDay = useMemo(() => {
+    const d = new Date(today);
+    if (d.getDay() === 6) d.setDate(d.getDate() + 2);
+    if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+    return d;
+  }, [today]);
+
+  const previewIsShifted = toIsoDate(previewDay) !== todayIso;
+  const previewIso = toIsoDate(previewDay);
+  const previewWeekdayKey = toPlanWeekdayKey(previewDay);
+  const previewHoliday = findHolidayForDate(
+    previewIso,
+    data.einstellungen.cached_holidays
+  );
+
+  // Heute im Plan auf der Übersicht: ohne Erinnerungen, aber regulärer/Live-Plan inkl. Ausfällen gefiltert
+  const timeline = useMemo(() => {
+    if (previewHoliday) return [];
+    const live = data.einstellungen.vp_live_days?.[previewIso];
+    const stdSlots = vp_standard_plan[previewWeekdayKey] ?? [];
+    const slots =
+      live && live.length > 0
+        ? mergeLiveWithStandardCancellations(live, stdSlots, vp_hidden_courses)
+        : stdSlots;
+    return buildDayTimeline(slots, [], vp_hidden_courses);
+  }, [
+    previewHoliday,
+    previewIso,
+    data.einstellungen.vp_live_days,
+    vp_standard_plan,
+    previewWeekdayKey,
+    vp_hidden_courses,
+  ]);
+
+  const overallNote =
+    metrics.overallAverage !== null
+      ? punkteZuNote(metrics.overallAverage)
+      : null;
+
+  const setFocus = (patch: Partial<DashboardFocusConfig>) => {
+    updateSetting("dashboard_focus", { ...focus, ...patch });
+  };
+
+  const commitWidgets = (next: DashboardWidgetConfig[]) => {
+    updateSetting("dashboard_widgets", next);
+  };
+
+  const reorderWidgets = (from: DashboardModuleId, to: DashboardModuleId) => {
+    if (from === to) return;
+    const next = [...widgets];
+    const fromIdx = next.findIndex((w) => w.id === from);
+    const toIdx = next.findIndex((w) => w.id === to);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    commitWidgets(next);
+  };
+
+  const setWidgetVisible = (id: DashboardModuleId, visible: boolean) => {
+    commitWidgets(widgets.map((w) => (w.id === id ? { ...w, visible } : w)));
+  };
+
+  // Echtes Maus-/Pointer-Resize (Breite auf 12-Spalten-Raster + Höhe in px)
+  const startResize = (
+    e: React.PointerEvent,
+    cfg: DashboardWidgetConfig,
+    cardEl: HTMLElement | null
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const gridEl = gridRef.current;
+    if (!gridEl || !cardEl) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const gridWidth = gridEl.getBoundingClientRect().width;
+    const colWidth = gridWidth / 12;
+    const startSpan = cfg.span;
+    const startHeight = cardEl.getBoundingClientRect().height;
+
+    let latestSpan = startSpan;
+    let latestHeight = Math.round(startHeight);
+
+    setResizingState({ id: cfg.id, span: latestSpan, height: latestHeight });
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      latestSpan = Math.max(
+        3,
+        Math.min(12, Math.round(startSpan + dx / Math.max(40, colWidth)))
+      );
+      latestHeight = Math.max(108, Math.min(720, Math.round(startHeight + dy)));
+      setResizingState({ id: cfg.id, span: latestSpan, height: latestHeight });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setResizingState(null);
+      commitWidgets(
+        widgets.map((w) =>
+          w.id === cfg.id
+            ? { ...w, span: latestSpan, minHeight: latestHeight }
+            : w
+        )
+      );
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const visibleWidgets = widgets.filter((w) => w.visible);
+  const hiddenWidgets = widgets.filter((w) => !w.visible);
+
+  const renderArrangeBar = (cfg: DashboardWidgetConfig) => {
+    if (!arrangeMode) return null;
+    const liveSpan =
+      resizingState?.id === cfg.id ? resizingState.span : cfg.span;
+    return (
+      <div
+        className="flex items-center justify-between gap-2 border-b px-3 py-1.5 select-none"
+        style={{
+          borderColor: "var(--border)",
+          background: "var(--bg-subtle)",
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          <GripVertical
+            className="h-3.5 w-3.5 shrink-0 cursor-grab"
+            style={{ color: "var(--accent)" }}
+          />
+          <span
+            className="truncate text-[11px] font-semibold"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {WIDGET_LABELS[cfg.id]}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className="rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums"
+            style={{
+              background: "var(--bg-surface)",
+              color: "var(--text-muted)",
+            }}
+          >
+            {liveSpan}/12
+          </span>
+          <button
+            type="button"
+            onClick={() => setWidgetVisible(cfg.id, false)}
+            className="rounded p-1 transition-colors hover:bg-[var(--warn-soft)]"
+            style={{ color: "var(--warn)" }}
+            title="Ausblenden"
+          >
+            <EyeOff className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const renderWidgetInner = (id: DashboardModuleId) => {
+    switch (id) {
+      case "kpi_avg": {
+        const avgVal = metrics.overallAverage;
+        const pct = avgVal !== null ? Math.max(0, Math.min(100, (avgVal / 15) * 100)) : 0;
+        const limitPct = Math.max(0, Math.min(100, (warn_notenpunkte / 15) * 100));
+        return (
+          <div className="flex flex-1 flex-col justify-between p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[11px] font-medium tracking-[0.04em] uppercase"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Gesamtschnitt
+              </span>
+              {overallNote !== null && (
+                <span
+                  className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                  style={{
+                    background: "var(--accent-soft)",
+                    color: "var(--accent)",
+                  }}
+                >
+                  Note {overallNote.toFixed(1).replace(".", ",")}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-2.5 flex items-baseline gap-1.5">
+              <span
+                className="text-[18px] font-medium leading-none"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Ø
+              </span>
+              <span className="text-[32px] font-semibold tracking-[-0.035em] leading-none tabular-nums">
+                {avgVal !== null ? avgVal.toFixed(1) : "--"}
+              </span>
+              <span
+                className="text-[12.5px] font-medium tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                / 15 Pkt
+              </span>
+            </div>
+
+            <div
+              className="relative mt-3 h-[5px] w-full overflow-hidden rounded-full"
+              style={{ background: "var(--bg-subtle)" }}
+            >
+              <div
+                className="h-full rounded-full transition-[width] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                style={{ width: `${pct}%`, background: "var(--accent)" }}
+              />
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 top-0 w-[1.5px]"
+                style={{
+                  left: `${limitPct}%`,
+                  background: "var(--warn)",
+                  opacity: 0.65,
+                }}
+              />
+            </div>
+          </div>
+        );
+      }
+
+      case "kpi_focus":
+        return (
+          <div
+            ref={popoverRef}
+            className="relative flex flex-1 flex-col justify-between p-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-medium tracking-[0.04em] uppercase"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {focusCard.isReminder && (
+                  <Bell
+                    className="h-3 w-3 shrink-0"
+                    style={{ color: "var(--highlight)" }}
+                  />
+                )}
+                <span className="truncate">{focusCard.label}</span>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {focusCard.badge && (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                    style={{
+                      background: "var(--highlight-soft)",
+                      color: "var(--highlight)",
+                    }}
+                  >
+                    {focusCard.badge}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFocusOpen((o) => !o)}
+                  title="Fokus-Karte anpassen"
+                  className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <SlidersHorizontal className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-2.5 truncate text-[20px] font-semibold tracking-[-0.02em] leading-tight">
+              {focusCard.value}
+            </div>
+            <p
+              className="mt-1.5 truncate text-[12px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {focusCard.sub}
+            </p>
+
+            {/* Inline Customizer Popover */}
+            <div
+              aria-hidden={!focusOpen}
+              className={`absolute left-0 right-0 top-[calc(100%+8px)] z-40 origin-top rounded-xl border p-3.5 transition-all duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                focusOpen
+                  ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
+                  : "pointer-events-none -translate-y-1.5 scale-[0.98] opacity-0"
+              }`}
+              style={{
+                background: "var(--bg-surface)",
+                borderColor: "var(--border-strong)",
+                boxShadow: "var(--shadow-pop)",
+              }}
+            >
+              <div className="mb-2.5 flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold">
+                  Karte anpassen
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFocusOpen(false)}
+                  className="rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1">
+                {FOCUS_MODES.map((m) => {
+                  const active = focus.mode === m.value;
+                  return (
+                    <button
+                      key={m.value}
+                      type="button"
+                      onClick={() => {
+                        if (m.value === "subject" && !focus.subject) {
+                          setFocus({
+                            mode: m.value,
+                            subject: allSubjects[0] ?? "Mathematik",
+                          });
+                        } else if (m.value === "type" && !focus.typeFilter) {
+                          setFocus({ mode: m.value, typeFilter: "Klausur" });
+                        } else {
+                          setFocus({ mode: m.value });
+                        }
+                      }}
+                      className={`rounded-lg border px-2 py-1.5 text-[11.5px] font-medium transition-colors ${
+                        m.value === "custom" ? "col-span-2" : ""
+                      }`}
+                      style={{
+                        background: active
+                          ? "var(--accent-soft)"
+                          : "var(--bg-subtle)",
+                        borderColor: active
+                          ? "var(--accent-border)"
+                          : "transparent",
+                        color: active
+                          ? "var(--accent)"
+                          : "var(--text-secondary)",
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {focus.mode === "subject" && (
+                <div className="mt-3">
+                  <label
+                    className="mb-1 block text-[11px] font-medium"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Welches Fach anzeigen?
+                  </label>
+                  <CleanSelect
+                    value={focus.subject ?? allSubjects[0] ?? ""}
+                    options={allSubjects.map((sub) => ({
+                      value: sub,
+                      label: sub,
+                    }))}
+                    onChange={(v) => setFocus({ subject: v })}
+                  />
+                </div>
+              )}
+
+              {focus.mode === "type" && (
+                <div className="mt-3">
+                  <label
+                    className="mb-1 block text-[11px] font-medium"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Welchen Termin-Typ anzeigen?
+                  </label>
+                  <CleanSelect
+                    value={focus.typeFilter ?? "Klausur"}
+                    options={TYPE_OPTIONS}
+                    onChange={(v) => setFocus({ typeFilter: v })}
+                  />
+                </div>
+              )}
+
+              {focus.mode === "custom" && (
+                <div className="mt-3 space-y-2">
+                  <input
+                    type="text"
+                    placeholder="Überschrift (z. B. Abi-Countdown)"
+                    value={focus.customLabel ?? ""}
+                    onChange={(e) => setFocus({ customLabel: e.target.value })}
+                    className="w-full rounded-lg border px-2.5 py-1.5 text-[12px] outline-none focus:border-[var(--accent)]"
+                    style={{
+                      background: "var(--bg-subtle)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Hauptwert (z. B. 64 Tage)"
+                    value={focus.customValue ?? ""}
+                    onChange={(e) => setFocus({ customValue: e.target.value })}
+                    className="w-full rounded-lg border px-2.5 py-1.5 text-[12px] outline-none focus:border-[var(--accent)]"
+                    style={{
+                      background: "var(--bg-subtle)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Untertitel (optional)"
+                    value={focus.customSub ?? ""}
+                    onChange={(e) => setFocus({ customSub: e.target.value })}
+                    className="w-full rounded-lg border px-2.5 py-1.5 text-[12px] outline-none focus:border-[var(--accent)]"
+                    style={{
+                      background: "var(--bg-subtle)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-primary)",
+                    }}
+                  />
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setFocusOpen(false);
+                  showToast("Fokus-Karte gespeichert.", "success");
+                }}
+                className="mt-3 w-full rounded-lg px-3 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90"
+                style={{ background: "var(--accent)" }}
+              >
+                Fertig
+              </button>
+            </div>
+          </div>
+        );
+
+      case "kpi_warn": {
+        const hasLowGrade = gradeWarnings.length > 0;
+        const firstLow = hasLowGrade ? gradeWarnings[0] : null;
+        const examCount = upcomingDayHints.items.length;
+        const summaryLine = hasLowGrade
+          ? `${gradeWarnings.length} Fach unter ${warn_notenpunkte.toFixed(1)} Pkt`
+          : examCount > 0
+            ? `${examCount} ${examCount === 1 ? "Termin" : "Termine"} demnächst`
+            : "Alles im grünen Bereich";
+        return (
+          <div className="flex flex-1 flex-col justify-between p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[11px] font-medium tracking-[0.04em] uppercase"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Unterkurse &amp; Status
+              </span>
+              <span
+                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                style={{
+                  background: hasLowGrade
+                    ? "var(--warn-soft)"
+                    : "var(--success-soft)",
+                  color: hasLowGrade ? "var(--warn)" : "var(--success)",
+                }}
+              >
+                {hasLowGrade ? `${gradeWarnings.length} kritisch` : "OK"}
+              </span>
+            </div>
+            <div className="mt-2.5 truncate text-[19px] font-semibold tracking-[-0.02em] leading-tight">
+              {firstLow
+                ? firstLow.detail.split(" steht ")[0]
+                : examCount > 0
+                  ? `${examCount} anstehend`
+                  : "Keine Warnung"}
+            </div>
+            <p
+              className="mt-1.5 truncate text-[12px]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {summaryLine}
+            </p>
+          </div>
+        );
+      }
+
+      case "warnings":
+        return (
+          <>
+            <div
+              className="flex items-center justify-between border-b px-4 py-3"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <h2 className="text-[13.5px] font-semibold tracking-[-0.01em]">
+                Wichtige Hinweise &amp; Warnungen
+              </h2>
+              <span
+                className="text-[11.5px] tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                {upcomingDayHints.dayLabel} · {totalHintCount}
+              </span>
+            </div>
+
+            <div className="p-2">
+              {totalHintCount === 0 ? (
+                <div
+                  className="flex items-center gap-2.5 px-3 py-6 text-[13px]"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <CheckCircle2
+                    className="h-4 w-4 shrink-0"
+                    style={{ color: "var(--success)" }}
+                  />
+                  <span>
+                    Für morgen und übermorgen steht nichts an – alles ruhig.
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {upcomingDayHints.items.map(({ termin: t, badge }) => {
+                    const isImportant =
+                      t.wichtig ||
+                      ["klausur", "klassenarbeit", "abgabe"].includes(
+                        t.typ.toLowerCase()
+                      );
+                    return (
+                      <div
+                        key={`next-${t.id}`}
+                        className="flex items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-[var(--bg-subtle)]"
+                        style={{
+                          background: "var(--bg-app)",
+                          borderColor: isImportant
+                            ? "var(--highlight-border)"
+                            : "var(--border)",
+                          borderLeftWidth: isImportant ? "3px" : "1px",
+                          borderLeftColor: isImportant
+                            ? "var(--highlight)"
+                            : "var(--border-strong)",
+                        }}
+                      >
+                        <div
+                          className="mt-0.5 shrink-0"
+                          style={{
+                            color: isImportant
+                              ? "var(--highlight)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          <CalendarClock className="h-4 w-4" strokeWidth={1.9} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="truncate text-[13px] font-semibold"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {t.typ}
+                              {t.fach && t.fach !== "Allgemein"
+                                ? ` · ${t.fach}`
+                                : ""}
+                            </span>
+                            <span
+                              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums"
+                              style={{
+                                background: isImportant
+                                  ? "var(--highlight-soft)"
+                                  : "var(--bg-subtle)",
+                                color: isImportant
+                                  ? "var(--highlight)"
+                                  : "var(--text-secondary)",
+                              }}
+                            >
+                              {badge}
+                            </span>
+                          </div>
+                          <p
+                            className="mt-0.5 text-[12px]"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            {t.titel}
+                            {t.start ? ` · ${t.start} Uhr` : ""}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {gradeWarnings.map((w) => (
+                    <div
+                      key={w.id}
+                      className="flex items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-[var(--bg-subtle)]"
+                      style={{
+                        background: "var(--bg-app)",
+                        borderColor: "var(--warn-border)",
+                        borderLeftWidth: "3px",
+                        borderLeftColor: "var(--warn)",
+                      }}
+                    >
+                      <div
+                        className="mt-0.5 shrink-0"
+                        style={{ color: "var(--warn)" }}
+                      >
+                        <AlertTriangle className="h-4 w-4" strokeWidth={1.9} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="truncate text-[13px] font-semibold"
+                            style={{ color: "var(--text-primary)" }}
+                          >
+                            {w.title}
+                          </span>
+                          <span
+                            className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums"
+                            style={{
+                              background: "var(--warn-soft)",
+                              color: "var(--warn)",
+                            }}
+                          >
+                            {w.badge}
+                          </span>
+                        </div>
+                        <p
+                          className="mt-0.5 text-[12px]"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {w.detail}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        );
+
+      case "subjects":
+        return (
+          <>
+            <div
+              className="flex items-center justify-between border-b px-4 py-3"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <h2 className="text-[13.5px] font-semibold tracking-[-0.01em]">
+                Fächer-Überblick
+              </h2>
+              {!arrangeMode && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("noten")}
+                  className="inline-flex items-center gap-0.5 text-[12px] font-medium transition-opacity hover:opacity-80"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Alle Noten
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="hairline-list">
+              {metrics.summaries.map((s) => {
+                const barColor = s.critical ? "var(--warn)" : "var(--accent)";
+                const pct = Math.max(0, Math.min(100, (s.average / 15) * 100));
+                return (
+                  <button
+                    key={s.fach}
+                    type="button"
+                    onClick={() => {
+                      if (arrangeMode) return;
+                      if (onSelectSubject) {
+                        onSelectSubject(s.fach);
+                      } else {
+                        onNavigate("noten");
+                      }
+                    }}
+                    className="flex w-full items-center gap-4 px-4 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+                  >
+                    <div className="w-[128px] shrink-0">
+                      <div className="truncate text-[13px] font-medium">
+                        {s.fach}
+                      </div>
+                    </div>
+
+                    <div
+                      className="h-1.5 flex-1 overflow-hidden rounded-full"
+                      style={{ background: "var(--bg-subtle)" }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-[width] duration-300"
+                        style={{ width: `${pct}%`, background: barColor }}
+                      />
+                    </div>
+
+                    <div className="w-[88px] shrink-0 text-right tabular-nums">
+                      <span
+                        className="text-[12.5px] font-semibold"
+                        style={{
+                          color: s.critical
+                            ? "var(--warn)"
+                            : "var(--text-primary)",
+                        }}
+                      >
+                        Ø {s.average.toFixed(1)}
+                      </span>
+                      <span
+                        className="ml-1 text-[11px]"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        Pkt
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        );
+
+      case "today":
+        return (
+          <>
+            <div
+              className="flex items-center justify-between border-b px-4 py-3"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <div>
+                <h2 className="text-[13.5px] font-semibold tracking-[-0.01em]">
+                  {previewIsShifted ? "Nächster Schultag" : "Heute im Plan"}
+                </h2>
+                <p
+                  className="text-[11.5px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  {formatGermanFullDate(previewDay)}
+                </p>
+              </div>
+              {!arrangeMode && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("planer")}
+                  className="inline-flex items-center gap-0.5 text-[12px] font-medium transition-opacity hover:opacity-80"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Plan
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 p-3">
+              {previewHoliday ? (
+                <div
+                  className="flex flex-col items-center justify-center rounded-xl border py-10 text-center text-[13px] font-medium"
+                  style={{
+                    background: "var(--success-soft)",
+                    borderColor: "color-mix(in srgb, var(--success) 30%, transparent)",
+                    color: "var(--success)",
+                  }}
+                >
+                  {previewHoliday.name}
+                </div>
+              ) : timeline.length === 0 ? (
+                <div
+                  className="flex flex-col items-center justify-center py-10 text-center text-[13px]"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  <Clock className="mb-2 h-5 w-5 opacity-60" />
+                  Keine Stunden eingetragen.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {timeline.map((item) => {
+                    if (item.kind === "break") {
+                      return (
+                        <div
+                          key={item.key}
+                          className="flex items-center gap-1.5 px-2.5 py-1 text-[11px] tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          <Coffee className="h-3 w-3 opacity-75" />
+                          <span className="font-medium">{item.label}</span>
+                          <span>
+                            {item.start} – {item.ende} ({item.minutes} Min.)
+                          </span>
+                        </div>
+                      );
+                    }
+
+                    const { slot } = item;
+                    const cancelled = isLessonCancelled(slot);
+                    const display = formatCourseDisplay(slot.fach);
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex items-center gap-3 rounded-lg border px-3 py-2.5 transition-colors hover:bg-[var(--bg-subtle)]"
+                        style={{
+                          background: cancelled
+                            ? "var(--warn-soft)"
+                            : "var(--bg-app)",
+                          borderColor: cancelled
+                            ? "var(--warn-border)"
+                            : "var(--border)",
+                        }}
+                      >
+                        <span
+                          className="w-5 shrink-0 text-[12px] font-semibold tabular-nums"
+                          style={{
+                            color: cancelled
+                              ? "var(--warn)"
+                              : "var(--text-muted)",
+                          }}
+                        >
+                          {slot.stunde}.
+                        </span>
+                        <span
+                          className="w-[82px] shrink-0 text-[11.5px] font-medium tabular-nums"
+                          style={{
+                            color: cancelled ? "var(--warn)" : "var(--accent)",
+                          }}
+                        >
+                          {slot.start}–{slot.ende}
+                        </span>
+                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          <span
+                            className="truncate text-[13px] font-semibold"
+                            style={{
+                              color: cancelled
+                                ? "var(--warn)"
+                                : "var(--text-primary)",
+                            }}
+                          >
+                            {display.name && display.name !== "---" ? display.name : "Stunde"}
+                          </span>
+                          {cancelled && (
+                            <span
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-[0.03em]"
+                              style={{
+                                background: "var(--warn)",
+                                color: "#fff",
+                              }}
+                            >
+                              {getCancellationBadgeLabel(slot)}
+                            </span>
+                          )}
+                          {!cancelled && display.level && (
+                            <span
+                              className="shrink-0 rounded px-1.5 py-[1px] text-[9.5px] font-semibold tracking-[0.03em]"
+                              style={{
+                                background:
+                                  display.level === "LK"
+                                    ? "var(--accent-soft)"
+                                    : "var(--bg-subtle)",
+                                color:
+                                  display.level === "LK"
+                                    ? "var(--accent)"
+                                    : "var(--text-muted)",
+                              }}
+                            >
+                              {display.level}
+                            </span>
+                          )}
+                        </div>
+                        {slot.raum && !cancelled && (
+                          <span
+                            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                            style={{
+                              background: "var(--bg-subtle)",
+                              color: "var(--text-secondary)",
+                            }}
+                          >
+                            R {slot.raum}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        );
+    }
+  };
+
+  const renderWidgetCard = (
+    cfg: DashboardWidgetConfig,
+    overrideSpanClass?: string
+  ) => {
+    const isOver = dragOverId === cfg.id && draggingId !== cfg.id;
+    const isResizing = resizingState?.id === cfg.id;
+    const effectiveSpan = isResizing ? resizingState.span : cfg.span;
+    const effectiveMinHeight = isResizing
+      ? resizingState.height
+      : cfg.minHeight;
+    const isWarnBorder =
+      cfg.id === "kpi_warn" && gradeWarnings.length > 0 && !arrangeMode;
+    const isFocusOpenBorder = cfg.id === "kpi_focus" && focusOpen;
+
+    return (
+      <section
+        key={cfg.id}
+        draggable={arrangeMode && !resizingState}
+        onDragStart={(e) => {
+          if (!arrangeMode || resizingState) {
+            e.preventDefault();
+            return;
+          }
+          setDraggingId(cfg.id);
+          e.dataTransfer.effectAllowed = "move";
+          e.dataTransfer.setData("text/plain", cfg.id);
+        }}
+        onDragOver={(e) => {
+          if (!arrangeMode || !draggingId || resizingState) return;
+          e.preventDefault();
+          if (dragOverId !== cfg.id) setDragOverId(cfg.id);
+        }}
+        onDragLeave={() => {
+          if (dragOverId === cfg.id) setDragOverId(null);
+        }}
+        onDrop={(e) => {
+          if (!arrangeMode || resizingState) return;
+          e.preventDefault();
+          const from =
+            draggingId ||
+            (e.dataTransfer.getData("text/plain") as DashboardModuleId);
+          if (from) reorderWidgets(from, cfg.id);
+          setDraggingId(null);
+          setDragOverId(null);
+        }}
+        onDragEnd={() => {
+          setDraggingId(null);
+          setDragOverId(null);
+        }}
+        className={`relative flex flex-col rounded-xl border ${
+          isResizing ? "" : "transition-all duration-180"
+        } ${overrideSpanClass ?? spanToGridClass(effectiveSpan)}`}
+        style={{
+          background: "var(--bg-surface)",
+          minHeight: effectiveMinHeight ? `${effectiveMinHeight}px` : undefined,
+          borderColor:
+            isOver || isResizing
+              ? "var(--accent)"
+              : isFocusOpenBorder || arrangeMode
+                ? "var(--accent-border)"
+                : isWarnBorder
+                  ? "var(--warn-border)"
+                  : "var(--border)",
+          boxShadow:
+            isOver || isResizing
+              ? "0 0 0 2px var(--accent-soft)"
+              : "var(--shadow-card)",
+          opacity: draggingId === cfg.id ? 0.58 : 1,
+        }}
+      >
+        {renderArrangeBar(cfg)}
+        {renderWidgetInner(cfg.id)}
+
+        {/* Echtes Maus-Resize-Handle unten rechts (nur im Anordnen-Modus) */}
+        {arrangeMode && (
+          <div
+            role="separator"
+            aria-label={`${WIDGET_LABELS[cfg.id]} Größe ziehen`}
+            title="Ziehen, um Breite & Höhe anzupassen"
+            onPointerDown={(e) =>
+              startResize(e, cfg, e.currentTarget.parentElement)
+            }
+            className="absolute bottom-1 right-1 flex h-5 w-5 cursor-se-resize items-end justify-end rounded p-0.5 transition-opacity hover:opacity-100"
+            style={{ opacity: 0.72 }}
+          >
+            <svg
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M9 3L3 9M9 7L7 9"
+                stroke="var(--accent)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const widgetMap = useMemo(() => {
+    const m = new Map<DashboardModuleId, DashboardWidgetConfig>();
+    for (const w of widgets) m.set(w.id, w);
+    return m;
+  }, [widgets]);
+
+  return (
+    <div className="animate-page-enter mx-auto w-full max-w-[1440px] px-5 pt-6 pb-24 md:px-8 xl:px-12 md:pt-8 md:pb-12">
+      {/* Header */}
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <span
+              className="text-[12px] font-medium"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {formatGermanFullDate(today)}
+            </span>
+            {isPreviewData && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium"
+                style={{
+                  background: "var(--accent-soft)",
+                  borderColor: "var(--accent-border)",
+                  color: "var(--accent)",
+                }}
+              >
+                <Sparkles className="h-2.5 w-2.5" />
+                Vorschau-Daten
+              </span>
+            )}
+          </div>
+          <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.025em] md:text-[26px]">
+            Übersicht
+          </h1>
+          <p
+            className="mt-0.5 text-[13.5px]"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            {arrangeMode
+              ? "Module per Maus verschieben oder an der Ecke rechts unten groß/klein ziehen."
+              : "Dein Schnitt, dein persönlicher Fokus und das Wichtigste für morgen."}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* "Standard" NUR sichtbar im Anordnen-Modus! */}
+          {arrangeMode && !isDefaultLayout && (
+            <button
+              type="button"
+              onClick={() => {
+                commitWidgets(DEFAULT_WIDGETS);
+                showToast("Standard-Layout wiederhergestellt.");
+              }}
+              className="animate-fade-in inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                background: "var(--bg-surface)",
+                borderColor: "var(--border)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Standard
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setArrangeMode((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              background: arrangeMode
+                ? "var(--accent-soft)"
+                : "var(--bg-surface)",
+              borderColor: arrangeMode
+                ? "var(--accent-border)"
+                : "var(--border)",
+              color: arrangeMode ? "var(--accent)" : "var(--text-secondary)",
+            }}
+          >
+            <LayoutGrid className="h-3.5 w-3.5" />
+            {arrangeMode ? "Fertig" : "Anordnen"}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate("settings")}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            style={{
+              background: "var(--bg-surface)",
+              borderColor: "var(--border)",
+              color: "var(--text-secondary)",
+            }}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Design
+          </button>
+        </div>
+      </header>
+
+      {/* Ausgeblendete Widgets nur im Anordnen-Modus zurückholen */}
+      {arrangeMode && hiddenWidgets.length > 0 && (
+        <div
+          className="animate-slide-up-soft mt-4 flex flex-wrap items-center gap-2 rounded-xl border px-3.5 py-2.5"
+          style={{
+            background: "var(--bg-surface)",
+            borderColor: "var(--border)",
+          }}
+        >
+          <span
+            className="text-[11.5px] font-medium"
+            style={{ color: "var(--text-muted)" }}
+          >
+            Ausgeblendet:
+          </span>
+          {hiddenWidgets.map((w) => (
+            <button
+              key={w.id}
+              type="button"
+              onClick={() => setWidgetVisible(w.id, true)}
+              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                background: "var(--bg-subtle)",
+                borderColor: "var(--border)",
+                color: "var(--text-primary)",
+              }}
+            >
+              <Plus className="h-3 w-3" style={{ color: "var(--accent)" }} />
+              {WIDGET_LABELS[w.id]}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Standard-Layout rendert exakt wie gewohnt; im Anordnen- oder Custom-Modus als freies 12-Spalten-Grid */}
+      {isDefaultLayout && !arrangeMode ? (
+        <div className="mt-6 space-y-4">
+          <div ref={gridRef} className="grid grid-cols-12 gap-3">
+            {renderWidgetCard(widgetMap.get("kpi_avg")!)}
+            {renderWidgetCard(widgetMap.get("kpi_focus")!)}
+            {renderWidgetCard(widgetMap.get("kpi_warn")!)}
+          </div>
+          <div className="grid grid-cols-12 gap-4">
+            <div className="col-span-12 space-y-4 lg:col-span-7">
+              {renderWidgetCard(widgetMap.get("warnings")!, "col-span-12")}
+              {renderWidgetCard(widgetMap.get("subjects")!, "col-span-12")}
+            </div>
+            {renderWidgetCard(widgetMap.get("today")!)}
+          </div>
+        </div>
+      ) : (
+        <div ref={gridRef} className="mt-6 grid grid-cols-12 gap-3.5">
+          {visibleWidgets.length === 0 ? (
+            <div
+              className="col-span-12 rounded-xl border border-dashed py-14 text-center text-[13px]"
+              style={{
+                borderColor: "var(--border-strong)",
+                color: "var(--text-muted)",
+              }}
+            >
+              Alle Module sind ausgeblendet. Drücke auf „Anordnen“, um sie
+              einzeln zurückzuholen oder auf „Standard“ zu setzen.
+            </div>
+          ) : (
+            visibleWidgets.map((cfg) => renderWidgetCard(cfg))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
