@@ -563,6 +563,7 @@ pub struct CalendarPullResult {
     pub added_termine: Vec<CalendarTermin>,
     pub deleted_ids: Vec<u64>,
     pub confirmed_event_ids: HashMap<String, String>,
+    pub pulled_live_days: BTreeMap<String, Vec<StandardPlanSlot>>,
 }
 
 #[derive(Debug, Clone)]
@@ -2014,12 +2015,18 @@ pub async fn sync_calendar_categories(
         }
     }
 
-    // Diff berechnen & rate-limit-sicher nacheinander anwenden (global max. 2 parallele Writes + Backoff)
-    let diff_school = plan_calendar_diff(&ex_school, &desired_school, true);
+    // Sicherheits-Schutz für Multi-Device: Wenn dieses Gerät (z.B. frisches Handy) noch keinen
+    // eigenen Stundenplan hat, darf es den Google-Schulkalender vom PC NIEMALS leeren!
+    let has_local_schedule = !standard_plan.is_empty() || !live_days.is_empty();
+    let r_school = if has_local_schedule {
+        let diff_school = plan_calendar_diff(&ex_school, &desired_school, true);
+        apply_diff_plan(client, &token, &cal_school, diff_school).await?
+    } else {
+        (0, 0, 0, ex_school.len(), HashMap::new())
+    };
     let diff_exams = plan_calendar_diff(&ex_exams, &desired_exams, false);
     let diff_reminders = plan_calendar_diff(&ex_reminders, &desired_reminders, false);
 
-    let r_school = apply_diff_plan(client, &token, &cal_school, diff_school).await?;
     let r_exams = apply_diff_plan(client, &token, &cal_exams, diff_exams).await?;
     let r_rem = apply_diff_plan(client, &token, &cal_reminders, diff_reminders).await?;
 
@@ -2058,9 +2065,79 @@ pub async fn sync_calendar_categories(
     })
 }
 
+/// Parst einen Stundenplan-Eintrag aus `planer. · Schule` zurück in einen `StandardPlanSlot`,
+/// damit Zweitgeräte (z.B. Android) den Stundenplan direkt aus Google Kalender übernehmen können!
+fn parse_school_event_to_slot(ev: &ExistingEvent) -> Option<(String, StandardPlanSlot)> {
+    if ev.is_all_day || ev.start_key.len() < 16 || ev.end_key.len() < 16 {
+        return None;
+    }
+    let summary = ev.summary.trim();
+    if summary.starts_with("Pause ") || summary.starts_with("Freistunde ") {
+        return None;
+    }
+    let date_iso = ev.start_key[..10].to_string();
+    let start = ev.start_key[11..16].to_string();
+    let ende = ev.end_key[11..16].to_string();
+
+    let (stunde, rest) = if let Some((num, after)) = summary.split_once('.') {
+        (num.trim().to_string(), after.trim().to_string())
+    } else {
+        (String::new(), summary.to_string())
+    };
+
+    let is_self_study = rest.contains("(Selbstaufgaben)");
+    let is_cancelled = is_self_study || rest.contains("(Ausfall)");
+    let fach = rest
+        .replace("(Selbstaufgaben)", "")
+        .replace("(Ausfall)", "")
+        .trim()
+        .to_string();
+
+    let raum = ev
+        .location
+        .trim()
+        .strip_prefix("Raum ")
+        .unwrap_or(ev.location.trim())
+        .to_string();
+
+    let mut lehrer = String::new();
+    let mut info_lines: Vec<String> = Vec::new();
+    for line in ev.description.lines() {
+        let lt = line.trim();
+        if let Some(l) = lt.strip_prefix("Lehrer:") {
+            lehrer = l.trim().to_string();
+        } else if !lt.is_empty() && !lt.starts_with("Danach:") {
+            info_lines.push(lt.to_string());
+        }
+    }
+    let info = if !info_lines.is_empty() {
+        Some(info_lines.join(" "))
+    } else if is_self_study {
+        Some("Selbstaufgaben".to_string())
+    } else if is_cancelled {
+        Some("Entfällt".to_string())
+    } else {
+        None
+    };
+
+    Some((
+        date_iso,
+        StandardPlanSlot {
+            stunde,
+            start,
+            ende,
+            fach,
+            raum,
+            lehrer,
+            info,
+            geaendert: if is_cancelled { Some(true) } else { None },
+        },
+    ))
+}
+
 /// 2-Wege-Sync (PULL Google Kalender -> App):
-/// Erkennt Änderungen, neue Termine und Löschungen, die direkt in Google Kalender
-/// (in `planer. · Klausuren & Tests` oder `planer. · Erinnerungen`) vorgenommen wurden!
+/// - Funktioniert sowohl für direkte Änderungen in Google Kalender als auch für Zweitgeräte (z.B. Android):
+///   zieht **alle** Termine (`Klausuren & Tests`, `Erinnerungen`) UND den Stundenplan (`planer. · Schule`)!
 pub async fn pull_calendar_changes(
     app: &AppHandle,
     local_termine: Vec<CalendarTermin>,
@@ -2069,17 +2146,38 @@ pub async fn pull_calendar_changes(
 
     let token = get_valid_access_token(app).await?;
     let client = http_client();
-    let (_cal_school, cal_exams, cal_reminders) = get_cached_calendars(client, &token).await?;
+    let (cal_school, cal_exams, cal_reminders) = get_cached_calendars(client, &token).await?;
 
     let today = Local::now().date_naive();
     let pull_start = today - Duration::days(7);
     let pull_end = today + Duration::days(180);
     let (time_min, time_max) = local_day_bounds_rfc3339(pull_start, pull_end);
 
-    let (ev_exams, ev_reminders) = tokio::try_join!(
+    let (ev_school, ev_exams, ev_reminders) = tokio::try_join!(
+        list_events_in_range(client, &token, &cal_school, &time_min, &time_max, None),
         list_events_in_range(client, &token, &cal_exams, &time_min, &time_max, None),
         list_events_in_range(client, &token, &cal_reminders, &time_min, &time_max, None)
     )?;
+
+    // Stundenplan-Tage aus `planer. · Schule` rekonstruieren (für Zweitgeräte wie Android!)
+    let mut pulled_live_days: BTreeMap<String, Vec<StandardPlanSlot>> = BTreeMap::new();
+    for ev in &ev_school {
+        if let Some((date_iso, slot)) = parse_school_event_to_slot(ev) {
+            pulled_live_days.entry(date_iso).or_default().push(slot);
+        }
+    }
+    for slots in pulled_live_days.values_mut() {
+        slots.sort_by(|a, b| {
+            time_to_minutes(&a.start)
+                .cmp(&time_to_minutes(&b.start))
+                .then_with(|| {
+                    a.stunde
+                        .parse::<u32>()
+                        .unwrap_or(99)
+                        .cmp(&b.stunde.parse::<u32>().unwrap_or(99))
+                })
+        });
+    }
 
     let local_by_id: HashMap<u64, CalendarTermin> =
         local_termine.iter().map(|t| (t.id, t.clone())).collect();
@@ -2089,6 +2187,7 @@ pub async fn pull_calendar_changes(
         .collect();
 
     let mut seen_local_ids: HashSet<u64> = HashSet::new();
+    let mut seen_imported_ids: HashSet<u64> = HashSet::new();
     let mut updated_termine: Vec<CalendarTermin> = Vec::new();
     let mut added_termine: Vec<CalendarTermin> = Vec::new();
     let mut confirmed_event_ids: HashMap<String, String> = HashMap::new();
@@ -2163,8 +2262,10 @@ pub async fn pull_calendar_changes(
             updated.erinnerung = Some(reminder_code_from_minutes(ev.reminder_minutes));
             updated.google_event_id = Some(ev.id.clone());
             updated_termine.push(updated);
-        } else if ev.source != "schulplaner_auto" && !ev.summary.trim().is_empty() {
-            // Direkt in Google Kalender neu angelegter Termin -> in die App importieren!
+        } else if !ev.summary.trim().is_empty() {
+            // WICHTIG für Multi-Device (PC -> Android!):
+            // Auch Events mit `source=schulplaner_auto` importieren, wenn sie auf diesem Gerät
+            // noch nicht existieren! Dabei die originale `terminId` behalten -> 0 Duplikate!
             let (typ, fach, titel) = parse_google_summary(&ev.summary, default_typ);
             let (parsed_stunde, notiz) = parse_google_description(&ev.description);
             let (datum, end_datum, start, ende) = if ev.is_all_day {
@@ -2192,9 +2293,15 @@ pub async fn pull_calendar_changes(
                 .strip_prefix("Raum ")
                 .unwrap_or(ev.location.trim())
                 .to_string();
-            next_temp_id += 1;
+            let chosen_id = match ev.termin_id {
+                Some(tid) if !local_by_id.contains_key(&tid) && seen_imported_ids.insert(tid) => tid,
+                _ => {
+                    next_temp_id += 1;
+                    next_temp_id
+                }
+            };
             added_termine.push(CalendarTermin {
-                id: next_temp_id,
+                id: chosen_id,
                 titel,
                 datum,
                 end_datum,
@@ -2228,14 +2335,15 @@ pub async fn pull_calendar_changes(
     }
 
     let total_changes = updated_termine.len() + added_termine.len() + deleted_ids.len();
-    let msg = if total_changes == 0 {
+    let msg = if total_changes == 0 && pulled_live_days.is_empty() {
         "Keine neuen Änderungen aus Google Kalender.".to_string()
     } else {
         format!(
-            "Aus Google übernommen: +{} neu, ~{} geändert, -{} entfernt.",
+            "Aus Google geladen: +{} neu, ~{} geändert, -{} entfernt ({} Schultage).",
             added_termine.len(),
             updated_termine.len(),
-            deleted_ids.len()
+            deleted_ids.len(),
+            pulled_live_days.len()
         )
     };
 
@@ -2246,6 +2354,7 @@ pub async fn pull_calendar_changes(
         added_termine,
         deleted_ids,
         confirmed_event_ids,
+        pulled_live_days,
     })
 }
 
@@ -2481,5 +2590,47 @@ mod tests {
         assert!(is_retryable_status(403, r#"{"reason":"rateLimitExceeded"}"#));
         assert!(is_retryable_status(429, ""));
         assert!(!is_retryable_status(403, r#"{"reason":"forbidden"}"#));
+    }
+
+    #[test]
+    fn parses_school_events_back_to_slots_for_android() {
+        let normal = ExistingEvent {
+            id: "s1".into(),
+            summary: "1. Mathe".into(),
+            location: "Raum 215".into(),
+            description: "Lehrer: Herr A\nDanach: Pause (10 Min., 08:40–08:50)".into(),
+            start_key: "2027-01-05T07:55".into(),
+            end_key: "2027-01-05T08:40".into(),
+            is_all_day: false,
+            color_id: "".into(),
+            reminder_minutes: None,
+            source: "schulplaner_auto".into(),
+            sync_key: "school:2027-01-05:1".into(),
+            sync_hash: "h1".into(),
+            termin_id: None,
+        };
+        let (d, slot) = parse_school_event_to_slot(&normal).expect("Muss erkannt werden");
+        assert_eq!(d, "2027-01-05");
+        assert_eq!(slot.stunde, "1");
+        assert_eq!(slot.fach, "Mathe");
+        assert_eq!(slot.raum, "215");
+        assert_eq!(slot.lehrer, "Herr A");
+        assert!(slot.info.is_none());
+
+        let cancel = ExistingEvent {
+            summary: "7. Informatik (Ausfall)".into(),
+            description: "if2 Frau Muster fällt aus".into(),
+            location: "".into(),
+            ..normal.clone()
+        };
+        let (_, cslot) = parse_school_event_to_slot(&cancel).expect("Ausfall muss erkannt werden");
+        assert_eq!(cslot.fach, "Informatik");
+        assert_eq!(cslot.geaendert, Some(true));
+
+        let brk = ExistingEvent {
+            summary: "Pause (20 Min.)".into(),
+            ..normal
+        };
+        assert!(parse_school_event_to_slot(&brk).is_none());
     }
 }

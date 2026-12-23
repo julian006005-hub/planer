@@ -324,7 +324,8 @@ export function SettingsPage() {
         { loginHint: hint }
       );
       setGoogleState(status);
-      showToast("Erfolgreich mit Google verbunden!", "success");
+      window.dispatchEvent(new CustomEvent("planer:google-connected"));
+      showToast("Erfolgreich mit Google verbunden! Daten werden abgerufen…", "success");
     } catch (err) {
       showToast(String(err), "warn");
     } finally {

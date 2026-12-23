@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CancellationBanner } from "./components/CancellationBanner";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
+import { runTopBackHandler } from "./lib/backStack";
 import { isGoogleConnected, pullGoogleCalendarNow, syncGoogleCalendarNow } from "./lib/googleCalendar";
 import { sendNativeNotification } from "./lib/notifications";
 import { isTauriRuntime } from "./lib/persistence";
@@ -29,6 +30,48 @@ function AppShell() {
   const [jumpSubject, setJumpSubject] = useState<string | null>(null);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
   const [testNotice, setTestNotice] = useState<CancellationSummary | null>(null);
+  const pageHistoryRef = useRef<PageId[]>([]);
+  const initialPullDoneRef = useRef(false);
+
+  const navigateToPage = (next: PageId) => {
+    setActivePage((prev) => {
+      if (prev === next) return prev;
+      pageHistoryRef.current = [...pageHistoryRef.current.slice(-12), prev];
+      return next;
+    });
+  };
+
+  // Android Zurück-Taste / Browser-Zurück abfangen:
+  // 1. Overlays / Drawer / Noten-Detail / Planer-Unteransicht schließen
+  // 2. Vorherige Seite aus dem Verlauf (oder Übersicht) öffnen
+  // 3. Erst auf der leeren Übersicht verlässt man die App
+  useEffect(() => {
+    window.history.replaceState({ planerRoot: true }, "");
+    window.history.pushState({ planerGuard: true }, "");
+
+    const onPopState = () => {
+      if (runTopBackHandler()) {
+        window.history.pushState({ planerGuard: true }, "");
+        return;
+      }
+      if (pageHistoryRef.current.length > 0) {
+        const prevPage = pageHistoryRef.current.pop()!;
+        setActivePage(prevPage);
+        window.history.pushState({ planerGuard: true }, "");
+        return;
+      }
+      setActivePage((curr) => {
+        if (curr !== "dashboard") {
+          window.history.pushState({ planerGuard: true }, "");
+          return "dashboard";
+        }
+        return curr;
+      });
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
   const {
     data,
     hydrated,
@@ -144,36 +187,44 @@ function AppShell() {
     })();
   }, [hydrated, data.einstellungen, updateSettings, showToast]);
 
-  // 2-Wege-Pull aus Google Kalender (beim Start, bei Fenster-Fokus & alle 3 Min. im Hintergrund)
+  // 2-Wege-Pull aus Google Kalender (IMMER ZUERST beim Start, sofort nach Google-Login,
+  // bei Fenster-Fokus / App-Resume & alle 60 Sek. im Hintergrund!)
   useEffect(() => {
     if (!hydrated) return;
 
     const runPull = async (force = false) => {
       const now = Date.now();
-      if (!force && now - lastPullTsRef.current < 45_000) return;
+      if (!force && now - lastPullTsRef.current < 25_000) return;
       const connected = await isGoogleConnected();
-      if (!connected) return;
+      if (!connected) {
+        initialPullDoneRef.current = true;
+        return;
+      }
       lastPullTsRef.current = now;
 
       const res = await pullGoogleCalendarNow(latestDataRef.current.termine);
+      initialPullDoneRef.current = true;
       if (!res.ok) return;
 
       const totalChanges =
         res.updatedTermine.length +
         res.addedTermine.length +
         res.deletedIds.length;
+      const hasPulledSchedule =
+        res.pulledLiveDays && Object.keys(res.pulledLiveDays).length > 0;
       const hasNewIds = Object.entries(res.confirmedEventIds).some(([id, evId]) => {
         const match = latestDataRef.current.termine.find((t) => String(t.id) === id);
         return match && match.google_event_id !== evId;
       });
 
-      if (totalChanges > 0 || hasNewIds) {
+      if (totalChanges > 0 || hasNewIds || hasPulledSchedule) {
         suppressNextPushRef.current = true;
         applyGooglePullResult({
           updated: res.updatedTermine,
           added: res.addedTermine,
           deletedIds: res.deletedIds,
           eventIds: res.confirmedEventIds,
+          pulledLiveDays: res.pulledLiveDays,
         });
         if (totalChanges > 0) {
           showToast(res.message, "accent");
@@ -181,15 +232,22 @@ function AppShell() {
       }
     };
 
-    const startTimer = window.setTimeout(() => void runPull(true), 2200);
-    const interval = window.setInterval(() => void runPull(false), 180_000);
+    void runPull(true);
+    const interval = window.setInterval(() => void runPull(false), 60_000);
     const onFocus = () => void runPull(false);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void runPull(false);
+    };
+    const onGoogleConnected = () => void runPull(true);
     window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("planer:google-connected", onGoogleConnected);
 
     return () => {
-      window.clearTimeout(startTimer);
       window.clearInterval(interval);
       window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("planer:google-connected", onGoogleConnected);
     };
   }, [hydrated, applyGooglePullResult, showToast]);
 
@@ -314,8 +372,9 @@ function AppShell() {
         window.clearTimeout(autoSyncTimerRef.current);
       }
       autoSyncTimerRef.current = window.setTimeout(async () => {
-        // Beim Start kurz warten, falls VpMobil gerade noch aktualisiert (verhindert Doppel-Push!)
-        if (vpSyncInProgressRef.current) {
+        // Beim Start IMMER auf VpMobil & ersten Google-PULL warten (damit ein leeres Handy
+        // niemals die Termine/den Stundenplan vom PC im Google Kalender überschreibt!)
+        if (vpSyncInProgressRef.current || !initialPullDoneRef.current) {
           schedulePush(1000);
           return;
         }
@@ -523,7 +582,7 @@ function AppShell() {
 
   const handleOpenSubject = (fach: string) => {
     setJumpSubject(fach);
-    setActivePage("noten");
+    navigateToPage("noten");
   };
 
   const isAndroidApp =
@@ -533,7 +592,7 @@ function AppShell() {
     <div className="flex h-full w-full overflow-hidden">
       <Sidebar
         activePage={activePage}
-        onSelect={setActivePage}
+        onSelect={navigateToPage}
         warningCount={warningCount}
       />
 
@@ -559,7 +618,7 @@ function AppShell() {
         >
           {activePage === "dashboard" && (
             <DashboardPage
-              onNavigate={setActivePage}
+              onNavigate={navigateToPage}
               onSelectSubject={handleOpenSubject}
             />
           )}

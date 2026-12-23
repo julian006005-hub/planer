@@ -21,6 +21,7 @@ import { CleanDatePicker } from "../components/CleanDatePicker";
 import { CleanSelect } from "../components/CleanSelect";
 import { CleanTimePicker } from "../components/CleanTimePicker";
 import { SegmentedControl } from "../components/SegmentedControl";
+import { registerBackHandler } from "../lib/backStack";
 import {
   MONTHS_DE,
   WEEKDAYS_SHORT_DE,
@@ -524,6 +525,7 @@ export function PlanerPage() {
           added: pullRes.addedTermine,
           deletedIds: pullRes.deletedIds,
           eventIds: pullRes.confirmedEventIds,
+          pulledLiveDays: pullRes.pulledLiveDays,
         });
       }
     }
@@ -554,6 +556,29 @@ export function PlanerPage() {
       mode,
     };
   };
+
+  // Android Zurück-Taste: erst Drawer → Tages-Overlay → Tab zurück zu Kalender
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return true;
+      }
+      if (dayOverlayIso) {
+        setDayOverlayIso(null);
+        return true;
+      }
+      if (activeTab !== "calendar") {
+        setActiveTab("calendar");
+        return true;
+      }
+      if (calendarMode === "day") {
+        setCalendarMode("month");
+        return true;
+      }
+      return false;
+    });
+  }, [drawerOpen, dayOverlayIso, activeTab, calendarMode]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {

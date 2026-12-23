@@ -16,6 +16,7 @@ import { CleanDatePicker } from "../components/CleanDatePicker";
 import { CleanSelect } from "../components/CleanSelect";
 import { CleanTimePicker } from "../components/CleanTimePicker";
 import { SegmentedControl } from "../components/SegmentedControl";
+import { registerBackHandler } from "../lib/backStack";
 import { syncCevexNow } from "../lib/liveSync";
 import {
   computeTargetRecommendation,
@@ -474,6 +475,21 @@ export function NotenPage({
       onClearInitialSubject?.();
     }
   }, [initialSubject, onClearInitialSubject]);
+
+  // Android Zurück-Taste: erst Cevex-Panel schließen, dann Fach-Detail → Fächerliste!
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (cevexOpen) {
+        setCevexOpen(false);
+        return true;
+      }
+      if (mobileShowDetail) {
+        setMobileShowDetail(false);
+        return true;
+      }
+      return false;
+    });
+  }, [cevexOpen, mobileShowDetail]);
 
   const activeSummary = useMemo(
     () => summaries.find((s) => s.fach === selectedSubject) ?? summaries[0] ?? null,

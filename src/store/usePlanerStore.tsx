@@ -18,6 +18,7 @@ import type {
   NoteEntry,
   PlanerData,
   PlanerSettings,
+  StandardPlanSlot,
   Termin,
   ThemeMode,
 } from "../types/planer";
@@ -47,6 +48,7 @@ interface PlanerContextValue {
     added: Termin[];
     deletedIds: number[];
     eventIds: Record<string, string>;
+    pulledLiveDays?: Record<string, StandardPlanSlot[]>;
   }) => void;
   attachGoogleEventIds: (eventIds: Record<string, string>) => void;
   addNote: (note: Omit<NoteEntry, "id">) => void;
@@ -216,10 +218,13 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
       added: Termin[];
       deletedIds: number[];
       eventIds: Record<string, string>;
+      pulledLiveDays?: Record<string, StandardPlanSlot[]>;
     }) => {
       setData((prev) => {
         const deletedSet = new Set(payload.deletedIds);
         const updatedMap = new Map(payload.updated.map((t) => [t.id, t]));
+        const hasPulledDays =
+          payload.pulledLiveDays && Object.keys(payload.pulledLiveDays).length > 0;
         let changed =
           payload.added.length > 0 ||
           payload.deletedIds.length > 0 ||
@@ -251,7 +256,30 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
           }
         }
 
-        return changed ? { ...prev, termine: nextTermine } : prev;
+        let nextEinstellungen = prev.einstellungen;
+        if (hasPulledDays) {
+          // Nur fehlende oder auf Geräten ohne eigene VpMobil-Daten übernehmen
+          const hasLocalVp = Boolean(prev.einstellungen.vp_schulnummer?.trim() && prev.einstellungen.vp_pass);
+          if (!hasLocalVp) {
+            const mergedLive = {
+              ...(prev.einstellungen.vp_live_days ?? {}),
+              ...payload.pulledLiveDays,
+            };
+            const prevSig = JSON.stringify(prev.einstellungen.vp_live_days ?? {});
+            const nextSig = JSON.stringify(mergedLive);
+            if (prevSig !== nextSig) {
+              changed = true;
+              nextEinstellungen = {
+                ...prev.einstellungen,
+                vp_live_days: mergedLive,
+              };
+            }
+          }
+        }
+
+        return changed
+          ? { ...prev, termine: nextTermine, einstellungen: nextEinstellungen }
+          : prev;
       });
     },
     []

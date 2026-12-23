@@ -1,6 +1,6 @@
 [package]
 name = "schulplaner-v2"
-version = "0.3.1"
+version = "0.3.2"
 description = "Moderner, leichtgewichtiger Schulplaner (Desktop & Android)"
 authors = ["planer."]
 edition = "2021"

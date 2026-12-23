@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./persistence";
-import type { PlanerData, Termin } from "../types/planer";
+import type { PlanerData, StandardPlanSlot, Termin } from "../types/planer";
 
 export interface CalendarSyncResult {
   ok: boolean;
@@ -23,6 +23,7 @@ export interface CalendarPullResult {
   addedTermine: Termin[];
   deletedIds: number[];
   confirmedEventIds: Record<string, string>;
+  pulledLiveDays?: Record<string, StandardPlanSlot[]>;
 }
 
 export async function isGoogleConnected(): Promise<boolean> {
@@ -94,6 +95,7 @@ export async function pullGoogleCalendarNow(
       addedTermine: [],
       deletedIds: [],
       confirmedEventIds: {},
+      pulledLiveDays: {},
     };
   }
 
@@ -106,6 +108,7 @@ export async function pullGoogleCalendarNow(
       addedTermine: [],
       deletedIds: [],
       confirmedEventIds: {},
+      pulledLiveDays: {},
     };
   }
 
@@ -121,6 +124,7 @@ export async function pullGoogleCalendarNow(
       addedTermine: [],
       deletedIds: [],
       confirmedEventIds: {},
+      pulledLiveDays: {},
     };
   }
 }
