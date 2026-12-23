@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   Bell,
   CalendarClock,
@@ -403,6 +405,11 @@ export function DashboardPage({
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if browser skips capture
+    }
     const gridEl = gridRef.current;
     if (!gridEl || !cardEl) return;
 
@@ -419,6 +426,7 @@ export function DashboardPage({
     setResizingState({ id: cfg.id, span: latestSpan, height: latestHeight });
 
     const onMove = (ev: PointerEvent) => {
+      ev.preventDefault();
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
       latestSpan = Math.max(
@@ -432,6 +440,7 @@ export function DashboardPage({
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       setResizingState(null);
       commitWidgets(
         widgets.map((w) =>
@@ -442,8 +451,23 @@ export function DashboardPage({
       );
     };
 
-    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointermove", onMove, { passive: false });
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const nudgeWidget = (id: DashboardModuleId, delta: -1 | 1) => {
+    const next = [...widgets];
+    const idx = next.findIndex((w) => w.id === id);
+    if (idx === -1) return;
+    let target = idx + delta;
+    while (target >= 0 && target < next.length && !next[target].visible) {
+      target += delta;
+    }
+    if (target < 0 || target >= next.length) return;
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    commitWidgets(next);
   };
 
   const visibleWidgets = widgets.filter((w) => w.visible);
@@ -453,9 +477,10 @@ export function DashboardPage({
     if (!arrangeMode) return null;
     const liveSpan =
       resizingState?.id === cfg.id ? resizingState.span : cfg.span;
+    const visIdx = visibleWidgets.findIndex((w) => w.id === cfg.id);
     return (
       <div
-        className="flex items-center justify-between gap-2 border-b px-3 py-1.5 select-none"
+        className="flex items-center justify-between gap-2 border-b px-3 py-2 select-none"
         style={{
           borderColor: "var(--border)",
           background: "var(--bg-subtle)",
@@ -463,20 +488,49 @@ export function DashboardPage({
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <GripVertical
-            className="h-3.5 w-3.5 shrink-0 cursor-grab"
+            className="hidden h-3.5 w-3.5 shrink-0 cursor-grab md:block"
             style={{ color: "var(--accent)" }}
           />
           <span
-            className="truncate text-[11px] font-semibold"
+            className="truncate text-[11.5px] font-semibold"
             style={{ color: "var(--text-secondary)" }}
           >
             {WIDGET_LABELS[cfg.id]}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
+          {/* Touch-freundliche Pfeile für Android/Mobil (kein Scroll-Konflikt!) */}
+          <button
+            type="button"
+            disabled={visIdx <= 0}
+            onClick={() => nudgeWidget(cfg.id, -1)}
+            aria-label={`${WIDGET_LABELS[cfg.id]} nach oben`}
+            className="flex h-7 w-7 items-center justify-center rounded-md border transition-colors disabled:opacity-30 md:hidden"
+            style={{
+              background: "var(--bg-surface)",
+              borderColor: "var(--border)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <ArrowUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={visIdx >= visibleWidgets.length - 1}
+            onClick={() => nudgeWidget(cfg.id, 1)}
+            aria-label={`${WIDGET_LABELS[cfg.id]} nach unten`}
+            className="flex h-7 w-7 items-center justify-center rounded-md border transition-colors disabled:opacity-30 md:hidden"
+            style={{
+              background: "var(--bg-surface)",
+              borderColor: "var(--border)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <ArrowDown className="h-3.5 w-3.5" />
+          </button>
           <span
-            className="rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums"
+            className="hidden rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums md:inline"
             style={{
               background: "var(--bg-surface)",
               color: "var(--text-muted)",
@@ -487,11 +541,11 @@ export function DashboardPage({
           <button
             type="button"
             onClick={() => setWidgetVisible(cfg.id, false)}
-            className="rounded p-1 transition-colors hover:bg-[var(--warn-soft)]"
+            className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--warn-soft)] md:h-6 md:w-6"
             style={{ color: "var(--warn)" }}
             title="Ausblenden"
           >
-            <EyeOff className="h-3 w-3" />
+            <EyeOff className="h-3.5 w-3.5 md:h-3 md:w-3" />
           </button>
         </div>
       </div>
@@ -1298,7 +1352,7 @@ export function DashboardPage({
         {renderArrangeBar(cfg)}
         {renderWidgetInner(cfg.id)}
 
-        {/* Echtes Maus-Resize-Handle unten rechts (nur im Anordnen-Modus) */}
+        {/* Echtes Maus-Resize-Handle unten rechts (nur auf Desktop/Tablet mit touch-none!) */}
         {arrangeMode && (
           <div
             role="separator"
@@ -1307,8 +1361,8 @@ export function DashboardPage({
             onPointerDown={(e) =>
               startResize(e, cfg, e.currentTarget.parentElement)
             }
-            className="absolute bottom-1 right-1 flex h-5 w-5 cursor-se-resize items-end justify-end rounded p-0.5 transition-opacity hover:opacity-100"
-            style={{ opacity: 0.72 }}
+            className="absolute bottom-1 right-1 hidden h-6 w-6 cursor-se-resize touch-none select-none items-end justify-end rounded p-1 transition-opacity hover:opacity-100 md:flex"
+            style={{ opacity: 0.78 }}
           >
             <svg
               width="10"
@@ -1339,11 +1393,11 @@ export function DashboardPage({
   return (
     <div className="animate-page-enter mx-auto w-full max-w-[1440px] px-5 pt-6 pb-24 md:px-8 xl:px-12 md:pt-8 md:pb-12">
       {/* Header */}
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+      <header className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
+        <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span
-              className="text-[12px] font-medium"
+              className="hidden text-[12px] font-medium tracking-[0.01em] md:inline"
               style={{ color: "var(--text-muted)" }}
             >
               {formatGermanFullDate(today)}
@@ -1362,16 +1416,25 @@ export function DashboardPage({
               </span>
             )}
           </div>
-          <h1 className="mt-1 text-[24px] font-semibold tracking-[-0.025em] md:text-[26px]">
+          <h1 className="text-[22px] font-semibold tracking-[-0.03em] leading-tight sm:mt-1 sm:text-[26px]">
             Übersicht
           </h1>
           <p
-            className="mt-0.5 text-[13.5px]"
+            className="mt-1 text-[12.5px] leading-relaxed sm:text-[13.5px]"
             style={{ color: "var(--text-secondary)" }}
           >
-            {arrangeMode
-              ? "Module per Maus verschieben oder an der Ecke rechts unten groß/klein ziehen."
-              : "Dein Schnitt, dein persönlicher Fokus und das Wichtigste für morgen."}
+            {arrangeMode ? (
+              <>
+                <span className="hidden md:inline">
+                  Module per Maus verschieben oder an der Ecke rechts unten groß/klein ziehen.
+                </span>
+                <span className="md:hidden">
+                  Module mit den Pfeilen sortieren oder ein-/ausblenden.
+                </span>
+              </>
+            ) : (
+              "Dein Schnitt, dein persönlicher Fokus und das Wichtigste für morgen."
+            )}
           </p>
         </div>
 

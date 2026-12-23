@@ -14,6 +14,18 @@ if (!(Test-Path $KeyPath)) {
 $env:TAURI_SIGNING_PRIVATE_KEY = (Get-Content $KeyPath -Raw).Trim()
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
 
+# Optional: Google OAuth Build-Time-Client aus lokalem APPDATA injizieren (liegt NIE im Git-Repo!)
+$googleCredsPath = Join-Path $env:APPDATA "de.planer.app\google_credentials.json"
+if (Test-Path $googleCredsPath) {
+  $gc = Get-Content $googleCredsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $oauth = if ($gc.installed) { $gc.installed } else { $gc.web }
+  if ($oauth.client_id -and $oauth.client_secret) {
+    $env:GOOGLE_OAUTH_CLIENT_ID = $oauth.client_id
+    $env:GOOGLE_OAUTH_CLIENT_SECRET = $oauth.client_secret
+    Write-Host "Google OAuth Build-Time-Konfiguration geladen (1-Klick-Login aktiv)." -ForegroundColor DarkGray
+  }
+}
+
 $conf = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
 $version = $conf.version
 

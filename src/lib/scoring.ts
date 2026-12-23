@@ -293,12 +293,17 @@ export function computeTargetRecommendation(
     return null;
   };
 
+  // Pro Halbjahr schreibt man genau 1 Klausur (im Endjahr max. 2).
+  // Sobald diese schon geschrieben wurde, keine Klausur-Empfehlung mehr anzeigen!
+  const maxKlausuren = period === "halbjahr" ? 1 : 2;
+  const canSuggestKlausur = klausuren.length < maxKlausuren;
+
   return {
     requiredAvg,
     alreadyReached,
     oneSonstige: solveSonstige(1),
     twoSonstige: solveSonstige(2),
-    oneKlausur: solveKlausur(),
+    oneKlausur: canSuggestKlausur ? solveKlausur() : null,
   };
 }
 

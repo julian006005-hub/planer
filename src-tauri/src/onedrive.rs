@@ -49,8 +49,12 @@ pub fn get_status() -> OneDriveStatus {
 }
 
 fn resolve_dir(folder_id: &str) -> Result<PathBuf, String> {
-    let root = find_onedrive_root()
-        .ok_or_else(|| "Kein lokaler OneDrive-Ordner gefunden. Bitte OneDrive unter Windows anmelden.".to_string())?;
+    let msg = if cfg!(target_os = "android") {
+        "OneDrive auf Android benötigt Microsoft-Login (folgt im nächsten Update) – aktuell steht auf Android Google Drive zur Verfügung."
+    } else {
+        "Kein lokaler OneDrive-Ordner gefunden. Bitte OneDrive unter Windows anmelden."
+    };
+    let root = find_onedrive_root().ok_or_else(|| msg.to_string())?;
     if folder_id.is_empty() || folder_id == "root" {
         return Ok(root);
     }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
+use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
@@ -67,17 +68,34 @@ fn token_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(TOKEN_FILENAME))
 }
 
+fn builtin_creds() -> Option<GoogleClientCreds> {
+    let client_id = option_env!("GOOGLE_OAUTH_CLIENT_ID")?;
+    let client_secret = option_env!("GOOGLE_OAUTH_CLIENT_SECRET")?;
+    if client_id.trim().is_empty() || client_secret.trim().is_empty() {
+        return None;
+    }
+    Some(GoogleClientCreds {
+        client_id: client_id.trim().to_string(),
+        client_secret: client_secret.trim().to_string(),
+        token_uri: default_token_uri(),
+    })
+}
+
 fn load_creds(app: &AppHandle) -> Result<GoogleClientCreds, String> {
     let p = creds_path(app)?;
-    if !p.exists() {
-        return Err("Bitte zuerst deine Google 'credentials.json' einmalig laden.".to_string());
+    if p.exists() {
+        let raw = fs::read_to_string(&p).map_err(|e| format!("Fehler beim Lesen: {e}"))?;
+        let wrap: InstalledCredsWrapper =
+            serde_json::from_str(&raw).map_err(|e| format!("Ungültige credentials.json: {e}"))?;
+        return wrap
+            .installed
+            .or(wrap.web)
+            .ok_or_else(|| "Keine OAuth-Client-Daten in credentials.json gefunden.".to_string());
     }
-    let raw = fs::read_to_string(&p).map_err(|e| format!("Fehler beim Lesen: {e}"))?;
-    let wrap: InstalledCredsWrapper =
-        serde_json::from_str(&raw).map_err(|e| format!("Ungültige credentials.json: {e}"))?;
-    wrap.installed
-        .or(wrap.web)
-        .ok_or_else(|| "Keine OAuth-Client-Daten in credentials.json gefunden.".to_string())
+    if let Some(c) = builtin_creds() {
+        return Ok(c);
+    }
+    Err("Bitte zuerst deine Google 'credentials.json' einmalig laden.".to_string())
 }
 
 fn load_token(app: &AppHandle) -> Option<StoredToken> {
@@ -116,7 +134,7 @@ pub fn disconnect(app: &AppHandle) -> Result<(), String> {
 }
 
 pub fn get_status(app: &AppHandle) -> GoogleStatus {
-    let has_creds = creds_path(app).map(|p| p.exists()).unwrap_or(false);
+    let has_creds = creds_path(app).map(|p| p.exists()).unwrap_or(false) || builtin_creds().is_some();
     let tok = load_token(app);
     GoogleStatus {
         has_credentials: has_creds || tok.as_ref().and_then(|t| t.refresh_token.as_ref()).is_some(),
@@ -216,7 +234,9 @@ pub async fn login_interactive(
         }
     }
 
-    open::that(auth_url.as_str())
+    // Nutzt Tauri's plattformübergreifendes Opener-Plugin (funktioniert auf Windows UND Android!)
+    app.opener()
+        .open_url(auth_url.as_str(), None::<&str>)
         .map_err(|e| format!("Browser konnte nicht geöffnet werden: {e}"))?;
 
     // Maximal 3 Minuten auf die Google-Antwort warten

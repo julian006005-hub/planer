@@ -694,7 +694,7 @@ export function SettingsPage() {
             <div className="text-[12.5px]" style={{ color: "var(--text-secondary)" }}>
               {oneDriveState.connected && oneDriveState.rootPath
                 ? `Lokaler Ordner aktiv: ${oneDriveState.rootPath}`
-                : "OneDrive wird in der Desktop-App automatisch über deinen Windows-OneDrive-Ordner eingebunden."}
+                : "Auf Windows wird automatisch dein lokaler OneDrive-Ordner eingebunden. Für Android & andere PCs ohne OneDrive-Ordner folgt der Microsoft-Browser-Login (Client-ID erforderlich)."}
             </div>
           </ConnectionCard>
 

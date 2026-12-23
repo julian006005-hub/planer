@@ -3,6 +3,7 @@ import { CancellationBanner } from "./components/CancellationBanner";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
 import { isGoogleConnected, pullGoogleCalendarNow, syncGoogleCalendarNow } from "./lib/googleCalendar";
+import { sendNativeNotification } from "./lib/notifications";
 import { checkForAppUpdate } from "./lib/updater";
 import { syncVpMobilReferenceWeek } from "./lib/liveSync";
 import {
@@ -419,7 +420,70 @@ function AppShell() {
     data.einstellungen.cached_holidays,
   ]);
 
-  // Test-Event aus den Einstellungen
+  // Native System-Benachrichtigungen (Windows Toasts & Android Notifications)
+  // für Ausfall, anstehende Klausuren/Tests/Erinnerungen und Unterkurs-Warnungen (max. 1×/Tag pro Meldung).
+  useEffect(() => {
+    if (!hydrated) return;
+    const todayIso = toIsoDate(new Date());
+
+    const timer = window.setTimeout(() => {
+      // 1. Ausfall / Länger schlafen / Früher Schluss / Selbstaufgaben
+      if (autoCancellationNotice) {
+        void sendNativeNotification(
+          `planer. · ${autoCancellationNotice.headline}`,
+          autoCancellationNotice.detail,
+          `cancel_${todayIso}_${autoCancellationNotice.dateIso}_${autoCancellationNotice.headline}`
+        );
+      }
+
+      // 2. Anstehende Klausuren, Tests, Abgaben & Erinnerungen (heute, morgen oder innerhalb Warnschwelle)
+      const warnDays = Math.max(1, data.einstellungen.warn_tage_arbeit || 7);
+      for (const t of data.termine) {
+        const diff = daysUntil(t.datum);
+        if (diff === null || diff < 0 || diff > warnDays) continue;
+        const important =
+          t.wichtig ||
+          ["klausur", "klassenarbeit", "test", "abgabe", "referat", "erinnerung"].includes(
+            t.typ.toLowerCase()
+          );
+        if (!important && diff > 1) continue;
+        const when = diff === 0 ? "Heute" : diff === 1 ? "Morgen" : `In ${diff} Tagen`;
+        const fachPart = t.fach && t.fach !== "Allgemein" ? `${t.fach}: ` : "";
+        const timePart = t.start ? ` (${t.start}${t.ende ? `–${t.ende}` : ""})` : "";
+        void sendNativeNotification(
+          `${when} · ${t.typ}`,
+          `${fachPart}${t.titel}${timePart}`,
+          `termin_${todayIso}_${t.id}_${diff}`
+        );
+      }
+
+      // 3. Unterkurs-Warnungen (wenn ein Fach unter warn_notenpunkte fällt)
+      const gradeWarns = computeDashboardMetrics(
+        data.termine,
+        data.noten,
+        warnDays,
+        data.einstellungen.warn_notenpunkte
+      ).warnings.filter((w) => w.kind === "grade");
+      for (const w of gradeWarns) {
+        void sendNativeNotification(
+          `Achtung · ${w.title}`,
+          w.detail,
+          `grade_${todayIso}_${w.id}`
+        );
+      }
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    hydrated,
+    autoCancellationNotice,
+    data.termine,
+    data.noten,
+    data.einstellungen.warn_tage_arbeit,
+    data.einstellungen.warn_notenpunkte,
+  ]);
+
+  // Test-Event aus den Einstellungen (zeigt Pop-up & echte System-Benachrichtigung!)
   useEffect(() => {
     const onTest = () => {
       setTestNotice({
@@ -428,6 +492,10 @@ function AppShell() {
         headline: "Heute länger schlafen",
         detail: "1., 2. Stunde Mathe entfällt – erste Stunde erst um 09:55 Uhr.",
       });
+      void sendNativeNotification(
+        "planer. · Heute länger schlafen",
+        "1., 2. Stunde Mathe entfällt – erste Stunde erst um 09:55 Uhr."
+      );
     };
     window.addEventListener("planer:test-cancellation", onTest);
     return () => window.removeEventListener("planer:test-cancellation", onTest);
