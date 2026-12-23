@@ -182,6 +182,64 @@ async fn google_pull_calendar(
     google::pull_calendar_changes(&app, termine).await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteUpdateInfo {
+    version: String,
+    notes: String,
+    android_url: String,
+}
+
+#[tauri::command]
+async fn check_remote_update() -> Result<RemoteUpdateInfo, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .user_agent("planer-updater/1.0")
+        .build()
+        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+
+    let resp = client
+        .get("https://github.com/julian006005-hub/planer/releases/latest/download/latest.json")
+        .send()
+        .await
+        .map_err(|e| format!("Update-Server nicht erreichbar: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
+
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Antwort nicht lesbar: {e}"))?;
+    let text = String::from_utf8_lossy(&bytes);
+    let clean = text.trim_start_matches('\u{feff}');
+    let json: serde_json::Value =
+        serde_json::from_str(clean).map_err(|e| format!("Ungültiges latest.json: {e}"))?;
+
+    let version = json["version"]
+        .as_str()
+        .ok_or_else(|| "Keine Versionsnummer in latest.json gefunden.".to_string())?
+        .to_string();
+    let notes = json["notes"].as_str().unwrap_or("").to_string();
+
+    Ok(RemoteUpdateInfo {
+        version,
+        notes,
+        android_url:
+            "https://github.com/julian006005-hub/planer/releases/latest/download/planer-android.apk"
+                .to_string(),
+    })
+}
+
+#[tauri::command]
+fn open_url_native(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|e| format!("Konnte Link nicht öffnen: {e}"))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
@@ -223,7 +281,9 @@ pub fn run() {
             google_drive_upload_bytes,
             google_drive_delete,
             google_sync_calendar,
-            google_pull_calendar
+            google_pull_calendar,
+            check_remote_update,
+            open_url_native
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten von planer.");

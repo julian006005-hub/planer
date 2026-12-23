@@ -256,7 +256,15 @@ main {
   }
 }
 
-/* Safe-area Insets für spätere Android-APK */
+/* Safe-area Insets für Android-APK (sauberer Abstand unter Uhrzeit/Statusleiste & über Nav-Bar) */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-top-banner {
+  top: calc(1rem + env(safe-area-inset-top, 0px));
+}
+
 .safe-bottom {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }

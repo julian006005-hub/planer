@@ -87,7 +87,12 @@ function CloudPane({
         setConnected(status.connected);
         if (!status.connected) {
           setItems([]);
-          setErrorMsg("Kein lokaler OneDrive-Ordner gefunden.");
+          const isAndroid = /android/i.test(navigator.userAgent);
+          setErrorMsg(
+            isAndroid
+              ? "OneDrive auf Android braucht Microsoft-Browser-Login (kostenlose Azure Client-ID erforderlich). Google Drive steht dir direkt zur Verfügung."
+              : "Kein lokaler OneDrive-Ordner gefunden. Bitte OneDrive unter Windows anmelden."
+          );
           return;
         }
         const list = await invoke<RealCloudItem[]>("onedrive_list_files", {

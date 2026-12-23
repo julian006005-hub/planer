@@ -357,7 +357,7 @@ export function SettingsPage() {
   const handleCheckUpdate = async () => {
     setCheckingUpdate(true);
     setUpdateMsg(null);
-    const res = await checkForAppUpdate();
+    const res = await checkForAppUpdate(appInfo?.version, appInfo?.platform);
     setCheckingUpdate(false);
     if (res.available && res.version) {
       setPendingUpdate(res);
@@ -381,6 +381,10 @@ export function SettingsPage() {
     setUpdateProgress(0);
     try {
       await pendingUpdate.install((pct) => setUpdateProgress(pct));
+      if (pendingUpdate.isAndroidDownload) {
+        setInstallingUpdate(false);
+        showToast("APK-Download im Browser geöffnet.", "success");
+      }
     } catch (err) {
       setInstallingUpdate(false);
       showToast(`Update fehlgeschlagen: ${String(err)}`, "warn");
@@ -927,7 +931,9 @@ export function SettingsPage() {
                 )}
                 {installingUpdate
                   ? `Lädt… ${updateProgress}%`
-                  : `v${pendingUpdate.version} installieren`}
+                  : pendingUpdate.isAndroidDownload
+                    ? `v${pendingUpdate.version} laden`
+                    : `v${pendingUpdate.version} installieren`}
               </button>
             ) : (
               <button

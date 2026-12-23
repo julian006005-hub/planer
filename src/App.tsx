@@ -4,6 +4,7 @@ import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
 import { isGoogleConnected, pullGoogleCalendarNow, syncGoogleCalendarNow } from "./lib/googleCalendar";
 import { sendNativeNotification } from "./lib/notifications";
+import { isTauriRuntime } from "./lib/persistence";
 import { checkForAppUpdate } from "./lib/updater";
 import { syncVpMobilReferenceWeek } from "./lib/liveSync";
 import {
@@ -31,6 +32,7 @@ function AppShell() {
   const {
     data,
     hydrated,
+    appInfo,
     updateSettings,
     applyGooglePullResult,
     attachGoogleEventIds,
@@ -66,20 +68,20 @@ function AppShell() {
     ]
   );
 
-  // Einmalige, stille Update-Prüfung im Hintergrund beim Start (nur Desktop-App)
+  // Einmalige, stille Update-Prüfung im Hintergrund beim Start (Windows & Android!)
   useEffect(() => {
     if (!hydrated) return;
     const timer = window.setTimeout(async () => {
-      const res = await checkForAppUpdate();
+      const res = await checkForAppUpdate(appInfo?.version, appInfo?.platform);
       if (res.available && res.version) {
         showToast(
-          `Update v${res.version} verfügbar — unter Einstellungen installierbar.`,
+          `Update v${res.version} verfügbar — unter Einstellungen ${res.isAndroidDownload ? "herunterladbar" : "installierbar"}.`,
           "accent"
         );
       }
     }, 3500);
     return () => window.clearTimeout(timer);
-  }, [hydrated, showToast]);
+  }, [hydrated, appInfo?.version, appInfo?.platform, showToast]);
 
   // Automatische tägliche VpMobil24-Aktualisierung beim App-Start:
   // Stellt sicher, dass Standard-Plan (inkl. MA1, SK1, if1, if2 & 7./8. Stunde) und
@@ -524,6 +526,9 @@ function AppShell() {
     setActivePage("noten");
   };
 
+  const isAndroidApp =
+    isTauriRuntime() && /android/i.test(navigator.userAgent);
+
   return (
     <div className="flex h-full w-full overflow-hidden">
       <Sidebar
@@ -532,34 +537,47 @@ function AppShell() {
         warningCount={warningCount}
       />
 
-      <main
-        className={`flex-1 ${
-          activePage === "planer" || activePage === "noten"
-            ? "overflow-hidden"
-            : "overflow-y-auto"
-        }`}
-        style={{ background: "var(--bg-app)" }}
-      >
-        {activePage === "dashboard" && (
-          <DashboardPage
-            onNavigate={setActivePage}
-            onSelectSubject={handleOpenSubject}
-          />
-        )}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Cleaner Schutzstreifen unter der Android-Statusleiste (Uhrzeit, WLAN, Akku) */}
+        <div
+          aria-hidden="true"
+          className="safe-top shrink-0 border-b md:hidden"
+          style={{
+            background: "var(--bg-app)",
+            borderColor: isAndroidApp ? "var(--border)" : "transparent",
+            minHeight: isAndroidApp ? "max(env(safe-area-inset-top, 0px), 30px)" : undefined,
+          }}
+        />
 
-        {activePage === "planer" && <PlanerPage />}
+        <main
+          className={`flex-1 ${
+            activePage === "planer" || activePage === "noten"
+              ? "overflow-hidden"
+              : "overflow-y-auto"
+          }`}
+          style={{ background: "var(--bg-app)" }}
+        >
+          {activePage === "dashboard" && (
+            <DashboardPage
+              onNavigate={setActivePage}
+              onSelectSubject={handleOpenSubject}
+            />
+          )}
 
-        {activePage === "noten" && (
-          <NotenPage
-            initialSubject={jumpSubject}
-            onClearInitialSubject={() => setJumpSubject(null)}
-          />
-        )}
+          {activePage === "planer" && <PlanerPage />}
 
-        {activePage === "storage" && <StoragePage />}
+          {activePage === "noten" && (
+            <NotenPage
+              initialSubject={jumpSubject}
+              onClearInitialSubject={() => setJumpSubject(null)}
+            />
+          )}
 
-        {activePage === "settings" && <SettingsPage />}
-      </main>
+          {activePage === "storage" && <StoragePage />}
+
+          {activePage === "settings" && <SettingsPage />}
+        </main>
+      </div>
 
       <CancellationBanner
         notice={activeNotice}
