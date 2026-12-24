@@ -253,6 +253,8 @@ async fn download_android_update(app: tauri::AppHandle, url: String) -> Result<S
         .map_err(|e| format!("Cache-Ordner konnte nicht erstellt werden: {e}"))?;
 
     let target_path = cache_dir.join("planer-update.apk");
+    let part_path = cache_dir.join("planer-update.apk.part");
+    let _ = std::fs::remove_file(&part_path);
     let _ = std::fs::remove_file(&target_path);
 
     let client = reqwest::Client::builder()
@@ -275,7 +277,7 @@ async fn download_android_update(app: tauri::AppHandle, url: String) -> Result<S
     let mut downloaded: u64 = 0;
     let mut last_pct: u8 = 255;
 
-    let mut file = std::fs::File::create(&target_path)
+    let mut file = std::fs::File::create(&part_path)
         .map_err(|e| format!("APK-Datei konnte nicht angelegt werden: {e}"))?;
 
     let _ = app.emit("android-update-progress", 0u8);
@@ -299,11 +301,17 @@ async fn download_android_update(app: tauri::AppHandle, url: String) -> Result<S
 
     file.flush()
         .map_err(|e| format!("APK konnte nicht finalisiert werden: {e}"))?;
+    file.sync_all()
+        .map_err(|e| format!("APK konnte nicht auf Speicher gesichert werden: {e}"))?;
+    drop(file);
 
-    if downloaded < 1024 * 1024 {
-        let _ = std::fs::remove_file(&target_path);
-        return Err("Heruntergeladene Datei ist zu klein oder ungültig.".to_string());
+    if downloaded < 1024 * 1024 || (total > 0 && downloaded != total) {
+        let _ = std::fs::remove_file(&part_path);
+        return Err("Download war unvollständig – bitte erneut versuchen.".to_string());
     }
+
+    std::fs::rename(&part_path, &target_path)
+        .map_err(|e| format!("APK konnte nicht umbenannt werden: {e}"))?;
 
     let _ = app.emit("android-update-progress", 100u8);
     Ok(target_path.to_string_lossy().into_owned())

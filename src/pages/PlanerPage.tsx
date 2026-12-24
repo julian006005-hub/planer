@@ -1547,22 +1547,22 @@ export function PlanerPage() {
                             : "var(--border)",
                       }}
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex-nowrap sm:gap-3">
                         <span
-                          className="w-12 shrink-0 text-[12px] font-semibold tabular-nums"
+                          className="w-11 shrink-0 text-[12px] font-semibold tabular-nums sm:w-12"
                           style={{ color: cancelled ? "var(--warn)" : "var(--text-muted)" }}
                         >
                           {cancelled ? `${slot.stunde}. Std` : `${slot.stunde}.`}
                         </span>
                         <span
-                          className="w-[92px] shrink-0 text-[12px] font-medium tabular-nums"
+                          className="shrink-0 text-[12px] font-medium tabular-nums sm:w-[92px]"
                           style={{ color: cancelled ? "var(--warn)" : "var(--accent)" }}
                         >
                           {slot.start}–{slot.ende}
                         </span>
-                        <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                           <span
-                            className="truncate text-[13.5px] font-semibold"
+                            className="whitespace-normal break-words text-[13.5px] font-semibold"
                             style={{ color: cancelled ? "var(--warn)" : "var(--text-primary)" }}
                           >
                             {display.name && display.name !== "---" ? display.name : "Stunde"}
@@ -1599,7 +1599,7 @@ export function PlanerPage() {
                           )}
                           {changed && slot.info && (
                             <span
-                              className="truncate rounded px-1.5 py-0.5 text-[10px] font-medium"
+                              className="whitespace-normal break-words rounded px-1.5 py-0.5 text-[10px] font-medium"
                               style={{
                                 background: "var(--highlight-soft)",
                                 color: "var(--highlight)",
@@ -1664,35 +1664,63 @@ export function PlanerPage() {
                           openEditDrawer(t);
                         }
                       }}
-                      className="flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-[var(--bg-subtle)]"
+                      className="flex flex-col gap-2 px-4 py-3 transition-colors hover:bg-[var(--bg-subtle)] sm:flex-row sm:items-center sm:gap-3"
                     >
-                      <div className="w-[140px] shrink-0 tabular-nums">
-                        <div className="text-[12.5px] font-semibold">
-                          {t.endDatum && t.endDatum > t.datum
-                            ? `${formatShortDate(t.datum).slice(0, 6)}–${formatShortDate(t.endDatum)}`
-                            : formatShortDate(t.datum)}
+                      <div className="flex items-center justify-between gap-2 sm:w-[140px] sm:shrink-0 sm:block">
+                        <div className="tabular-nums">
+                          <div className="text-[12.5px] font-semibold">
+                            {t.endDatum && t.endDatum > t.datum
+                              ? `${formatShortDate(t.datum).slice(0, 6)}–${formatShortDate(t.endDatum)}`
+                              : formatShortDate(t.datum)}
+                          </div>
+                          <div
+                            className="text-[11px]"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {t.start
+                              ? `${
+                                  t.stunde
+                                    ? `${
+                                        t.stunde === "Pause" ||
+                                        t.stunde === "Freistunde"
+                                          ? t.stunde
+                                          : `${t.stunde}.`
+                                      } · `
+                                    : ""
+                                }${t.start}–${t.ende}`
+                              : "Ganztägig"}
+                          </div>
                         </div>
-                        <div
-                          className="text-[11px]"
-                          style={{ color: "var(--text-muted)" }}
-                        >
-                          {t.start
-                            ? `${
-                                t.stunde
-                                  ? `${
-                                      t.stunde === "Pause" ||
-                                      t.stunde === "Freistunde"
-                                        ? t.stunde
-                                        : `${t.stunde}.`
-                                    } · `
-                                  : ""
-                              }${t.start}–${t.ende}`
-                            : "Ganztägig"}
+                        <div className="flex items-center gap-1.5 sm:hidden">
+                          <span
+                            className="rounded-md px-2 py-0.5 text-[11px] font-medium"
+                            style={{
+                              background: isImp
+                                ? "var(--highlight-soft)"
+                                : "var(--accent-soft)",
+                              color: isImp ? "var(--highlight)" : "var(--accent)",
+                            }}
+                          >
+                            {t.typ}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteTermin(t.id);
+                              showToast("Termin gelöscht.");
+                            }}
+                            className="rounded-md p-1.5 transition-colors hover:bg-[var(--warn-soft)]"
+                            style={{ color: "var(--text-muted)" }}
+                            title="Löschen"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         </div>
                       </div>
 
                       <span
-                        className="rounded-md px-2 py-0.5 text-[11px] font-medium"
+                        className="hidden shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium sm:inline-block"
                         style={{
                           background: isImp
                             ? "var(--highlight-soft)"
@@ -1704,14 +1732,14 @@ export function PlanerPage() {
                       </span>
 
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium">
+                        <div className="whitespace-normal break-words text-[13.5px] font-medium leading-snug sm:text-[13px]">
                           {t.fach && t.fach !== "Allgemein"
                             ? `${t.fach} — ${t.titel}`
                             : t.titel}
                         </div>
                         {t.notiz && (
                           <div
-                            className="truncate text-[11.5px]"
+                            className="mt-0.5 whitespace-normal break-words text-[12px] leading-snug sm:text-[11.5px]"
                             style={{ color: "var(--text-muted)" }}
                           >
                             {t.notiz}
@@ -1720,7 +1748,7 @@ export function PlanerPage() {
                       </div>
 
                       <span
-                        className="rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
+                        className="w-fit shrink-0 rounded-md border px-2 py-0.5 text-[10.5px] font-medium"
                         style={{
                           borderColor: "var(--border)",
                           color:
@@ -1739,7 +1767,7 @@ export function PlanerPage() {
                           deleteTermin(t.id);
                           showToast("Termin gelöscht.");
                         }}
-                        className="rounded-md p-1.5 transition-colors hover:bg-[var(--warn-soft)]"
+                        className="hidden shrink-0 rounded-md p-1.5 transition-colors hover:bg-[var(--warn-soft)] sm:inline-flex"
                         style={{ color: "var(--text-muted)" }}
                         title="Löschen"
                       >
@@ -1837,23 +1865,34 @@ export function PlanerPage() {
                       key={t.id}
                       type="button"
                       onClick={() => openEditDrawer(t)}
-                      className="flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+                      className="flex w-full flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)] sm:flex-row sm:items-center sm:justify-between sm:gap-3"
                       style={{
                         background: "var(--accent-soft)",
                         borderColor: "var(--accent-border)",
                       }}
                     >
-                      <div className="min-w-0">
-                        <div className="truncate text-[13px] font-semibold" style={{ color: "var(--accent)" }}>
+                      <div className="min-w-0 flex-1">
+                        <div
+                          className="whitespace-normal break-words text-[13px] font-semibold leading-snug"
+                          style={{ color: "var(--accent)" }}
+                        >
                           {t.typ}: {t.titel}
                         </div>
-                        <div className="text-[11px] tabular-nums" style={{ color: "var(--text-secondary)" }}>
+                        {t.notiz && (
+                          <div
+                            className="mt-0.5 whitespace-normal break-words text-[11.5px] leading-snug"
+                            style={{ color: "var(--text-secondary)" }}
+                          >
+                            {t.notiz}
+                          </div>
+                        )}
+                        <div className="mt-0.5 text-[11px] tabular-nums" style={{ color: "var(--text-secondary)" }}>
                           {t.endDatum && t.endDatum > t.datum
                             ? `${formatShortDate(t.datum)} – ${formatShortDate(t.endDatum)}`
                             : "Ganztägig"}
                         </div>
                       </div>
-                      <span className="shrink-0 text-[11px]" style={{ color: "var(--accent)" }}>
+                      <span className="shrink-0 text-[11px] font-medium" style={{ color: "var(--accent)" }}>
                         Bearbeiten
                       </span>
                     </button>
@@ -1874,30 +1913,42 @@ export function PlanerPage() {
                       key={t.id}
                       type="button"
                       onClick={() => openEditDrawer(t)}
-                      className="flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+                      className="flex w-full flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--bg-subtle)] sm:flex-row sm:items-center sm:gap-3"
                       style={{
                         background: "var(--bg-app)",
                         borderColor: "var(--highlight-border)",
                       }}
                     >
-                      <span
-                        className="w-[88px] shrink-0 text-[12px] font-medium tabular-nums"
-                        style={{ color: "var(--highlight)" }}
-                      >
-                        {t.start}–{t.ende}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold">
-                        {t.titel}
-                      </span>
-                      <span
-                        className="rounded px-1.5 py-0.5 text-[10.5px] font-medium"
-                        style={{
-                          background: "var(--highlight-soft)",
-                          color: "var(--highlight)",
-                        }}
-                      >
-                        {t.typ}
-                      </span>
+                      <div className="flex items-center justify-between gap-2 sm:contents">
+                        <span
+                          className="shrink-0 text-[12px] font-medium tabular-nums sm:w-[88px]"
+                          style={{ color: "var(--highlight)" }}
+                        >
+                          {t.start}–{t.ende}
+                        </span>
+                        <span
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium sm:order-3"
+                          style={{
+                            background: "var(--highlight-soft)",
+                            color: "var(--highlight)",
+                          }}
+                        >
+                          {t.typ}
+                        </span>
+                      </div>
+                      <div className="min-w-0 flex-1 sm:order-2">
+                        <div className="whitespace-normal break-words text-[13px] font-semibold leading-snug">
+                          {t.titel}
+                        </div>
+                        {t.notiz && (
+                          <div
+                            className="mt-0.5 whitespace-normal break-words text-[11.5px] leading-snug"
+                            style={{ color: "var(--text-muted)" }}
+                          >
+                            {t.notiz}
+                          </div>
+                        )}
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -1991,7 +2042,7 @@ export function PlanerPage() {
                               : "var(--border)",
                         }}
                       >
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 sm:flex-nowrap sm:gap-3">
                           <span
                             className="w-10 shrink-0 text-[11.5px] font-semibold tabular-nums"
                             style={{ color: cancelled ? "var(--warn)" : "var(--text-muted)" }}
@@ -1999,20 +2050,20 @@ export function PlanerPage() {
                             {slot.stunde}. Std
                           </span>
                           <span
-                            className="w-[84px] shrink-0 text-[11.5px] font-medium tabular-nums"
+                            className="shrink-0 text-[11.5px] font-medium tabular-nums sm:w-[84px]"
                             style={{ color: cancelled ? "var(--warn)" : "var(--accent)" }}
                           >
                             {slot.start}–{slot.ende}
                           </span>
                           <span
-                            className="min-w-0 flex-1 truncate text-[13px] font-semibold"
+                            className="min-w-0 flex-1 whitespace-normal break-words text-[13px] font-semibold"
                             style={{ color: cancelled ? "var(--warn)" : "var(--text-primary)" }}
                           >
                             {display.name && display.name !== "---" ? display.name : "Stunde"}
                           </span>
                           {cancelled ? (
                             <span
-                              className="rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase"
+                              className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase"
                               style={{ background: "var(--warn)", color: "#fff" }}
                             >
                               {getCancellationBadgeLabel(slot)}
@@ -2020,7 +2071,7 @@ export function PlanerPage() {
                           ) : (
                             slot.raum && (
                               <span
-                                className="rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                                className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
                                 style={{ background: "var(--bg-subtle)", color: "var(--text-secondary)" }}
                               >
                                 R {slot.raum}
@@ -2029,7 +2080,7 @@ export function PlanerPage() {
                           )}
                         </div>
                         {notes.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1.5 pl-[136px]">
+                          <div className="mt-1.5 flex flex-wrap gap-1.5 sm:pl-[136px]">
                             {notes.map((n) => (
                               <span
                                 key={n.id}
@@ -2037,7 +2088,7 @@ export function PlanerPage() {
                                   e.stopPropagation();
                                   openEditDrawer(n);
                                 }}
-                                className="rounded px-2 py-0.5 text-[11px] font-medium"
+                                className="max-w-full whitespace-normal break-words rounded px-2 py-0.5 text-left text-[11px] font-medium"
                                 style={{
                                   background: "var(--highlight-soft)",
                                   color: "var(--highlight)",

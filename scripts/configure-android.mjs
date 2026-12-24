@@ -85,6 +85,19 @@ if (!manifest.includes("planer_updater_provider")) {
   console.log("[configure-android] Added FileProvider for in-app APK updates");
 }
 
+if (!manifest.includes("PlanerInstallReceiver")) {
+  const receiverXml = `
+        <receiver
+            android:name=".PlanerInstallReceiver"
+            android:exported="false" />
+    </application>`;
+  if (!manifest.includes("</application>")) {
+    throw new Error("Could not find </application> in AndroidManifest.xml");
+  }
+  manifest = manifest.replace("</application>", receiverXml);
+  console.log("[configure-android] Added PlanerInstallReceiver for PackageInstaller sessions");
+}
+
 fs.writeFileSync(manifestPath, manifest, "utf8");
 
 // 4. Find generated MainActivity.kt (supports package folders under java/ or kotlin/)
@@ -116,18 +129,54 @@ if (!pkgMatch) {
 }
 const pkgName = pkgMatch[1];
 
-// 5. Write PlanerUpdaterBridge.kt next to MainActivity.kt
+// 5. Write PlanerInstallReceiver.kt & PlanerUpdaterBridge.kt next to MainActivity.kt
+//    Uses Android's modern PackageInstaller.Session API (avoids FileProvider URI / parse errors
+//    on Android 10–16) with ACTION_VIEW + ClipData fallback for older/custom ROMs.
+const receiverPath = path.join(mainActivityDir, "PlanerInstallReceiver.kt");
+const receiverKt = `package ${pkgName}
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
+import android.os.Build
+
+class PlanerInstallReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @Suppress("DEPRECATION")
+            val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+            } else {
+                intent.getParcelableExtra(Intent.EXTRA_INTENT)
+            }
+            if (confirmIntent != null) {
+                confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(confirmIntent)
+            }
+        }
+    }
+}
+`;
+fs.writeFileSync(receiverPath, receiverKt, "utf8");
+console.log(`[configure-android] Wrote ${path.relative(root, receiverPath)}`);
+
 const bridgePath = path.join(mainActivityDir, "PlanerUpdaterBridge.kt");
 const bridgeKt = `package ${pkgName}
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.FileInputStream
 
 class PlanerUpdaterBridge(private val activity: Activity) {
     @Volatile
@@ -169,7 +218,7 @@ class PlanerUpdaterBridge(private val activity: Activity) {
             return "PERMISSION_REQUIRED"
         }
 
-        return launchInstaller(file)
+        return installViaSession(file)
     }
 
     fun resumePendingInstallIfAllowed() {
@@ -178,11 +227,62 @@ class PlanerUpdaterBridge(private val activity: Activity) {
         pendingApkPath = null
         val file = File(pending)
         if (file.exists() && file.length() >= 1024L * 1024L) {
-            launchInstaller(file)
+            installViaSession(file)
         }
     }
 
-    private fun launchInstaller(file: File): String {
+    private fun installViaSession(file: File): String {
+        var session: PackageInstaller.Session? = null
+        return try {
+            val packageInstaller = activity.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                params.setAppPackageName(activity.packageName)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
+
+            val sessionId = packageInstaller.createSession(params)
+            session = packageInstaller.openSession(sessionId)
+
+            session.openWrite("planer-update.apk", 0, file.length()).use { out ->
+                FileInputStream(file).use { input ->
+                    val buffer = ByteArray(65536)
+                    var read: Int
+                    while (input.read(buffer).also { read = it } != -1) {
+                        out.write(buffer, 0, read)
+                    }
+                }
+                session.fsync(out)
+            }
+
+            val callbackIntent = Intent(activity, PlanerInstallReceiver::class.java).apply {
+                action = "\${activity.packageName}.ACTION_INSTALL_RESULT"
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE
+                } else {
+                    0
+                }
+            val pendingIntent = PendingIntent.getBroadcast(
+                activity,
+                sessionId,
+                callbackIntent,
+                pendingFlags
+            )
+
+            session.commit(pendingIntent.intentSender)
+            session.close()
+            "OK"
+        } catch (_: Exception) {
+            try { session?.abandon() } catch (_: Exception) {}
+            launchLegacyViewInstaller(file)
+        }
+    }
+
+    private fun launchLegacyViewInstaller(file: File): String {
         return try {
             val uri = FileProvider.getUriForFile(
                 activity,
@@ -193,6 +293,7 @@ class PlanerUpdaterBridge(private val activity: Activity) {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                clipData = ClipData.newUri(activity.contentResolver, "planer-update.apk", uri)
             }
             activity.runOnUiThread {
                 activity.startActivity(intent)
@@ -286,7 +387,7 @@ if (!mainActivity.includes("PlanerBackCallback")) {
 
 // 7. Keep @JavascriptInterface methods safe from R8/ProGuard shrinking
 const proguardPath = path.join(appDir, "proguard-rules.pro");
-const keepRule = `\n-keepclassmembers class ${pkgName}.PlanerUpdaterBridge {\n    @android.webkit.JavascriptInterface <methods>;\n}\n`;
+const keepRule = `\n-keepclassmembers class ${pkgName}.PlanerUpdaterBridge {\n    @android.webkit.JavascriptInterface <methods>;\n}\n-keep class ${pkgName}.PlanerInstallReceiver { *; }\n`;
 if (fs.existsSync(proguardPath)) {
   const existing = fs.readFileSync(proguardPath, "utf8");
   if (!existing.includes("PlanerUpdaterBridge")) {
