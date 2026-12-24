@@ -167,9 +167,13 @@ export function buildDayTimeline(
   dayTermine: Termin[],
   hiddenCourses: string[]
 ): TimelineItem[] {
-  const hidden = new Set(hiddenCourses);
+  const hidden = new Set(hiddenCourses.map((c) => c.trim().toLowerCase()));
   const filtered = deduplicateSlotsForDisplay(
-    slots.filter((s) => isLessonCancelled(s) || !hidden.has(s.fach.trim()))
+    slots.filter((s) => {
+      const f = (s.fach ?? "").trim().toLowerCase();
+      if (f && f !== "---" && hidden.has(f)) return false;
+      return isLessonCancelled(s) || !hidden.has(f);
+    })
   );
 
   const timeline: TimelineItem[] = [];
@@ -302,9 +306,9 @@ export function buildDaySlotOptions(
   slots: StandardPlanSlot[],
   hiddenCourses: string[]
 ): DaySlotOption[] {
-  const hidden = new Set(hiddenCourses);
+  const hidden = new Set(hiddenCourses.map((c) => c.trim().toLowerCase()));
   const filtered = slots
-    .filter((s) => !hidden.has(s.fach.trim()))
+    .filter((s) => !hidden.has((s.fach ?? "").trim().toLowerCase()))
     .sort((a, b) => {
       const cmp = a.start.localeCompare(b.start);
       if (cmp !== 0) return cmp;
@@ -448,10 +452,10 @@ export function mergeLiveWithStandardCancellations(
   standardSlots: StandardPlanSlot[],
   hiddenCourses: string[]
 ): StandardPlanSlot[] {
-  const hidden = new Set(hiddenCourses);
+  const hidden = new Set(hiddenCourses.map((c) => c.trim().toLowerCase()));
   const filteredStd = standardSlots.filter((s) => {
     const f = (s.fach ?? "").trim();
-    return f !== "" && f !== "---" && !hidden.has(f);
+    return f !== "" && f !== "---" && !hidden.has(f.toLowerCase());
   });
 
   const stdByKey = new Map<string, StandardPlanSlot>();
@@ -475,7 +479,7 @@ export function mergeLiveWithStandardCancellations(
         ? rawFach
         : extractCourseFromInfo(s.info) ?? stdMatch?.fach ?? "";
 
-    if (resolvedFach && hidden.has(resolvedFach)) {
+    if (resolvedFach && hidden.has(resolvedFach.trim().toLowerCase())) {
       continue;
     }
     if (!resolvedFach && !cancelled) {

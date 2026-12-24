@@ -407,10 +407,11 @@ export function PlanerPage() {
   };
 
   const toggleCourseHidden = (course: string) => {
-    const exists = vp_hidden_courses.includes(course);
+    const key = course.trim().toLowerCase();
+    const exists = vp_hidden_courses.some((c) => c.trim().toLowerCase() === key);
     const next = exists
-      ? vp_hidden_courses.filter((c) => c !== course)
-      : [...vp_hidden_courses, course];
+      ? vp_hidden_courses.filter((c) => c.trim().toLowerCase() !== key)
+      : [...vp_hidden_courses, course.trim()];
     updateSetting("vp_hidden_courses", next);
   };
 
@@ -1413,7 +1414,9 @@ export function PlanerPage() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {vp_known_courses.map((course) => {
-                    const visible = !vp_hidden_courses.includes(course);
+                    const visible = !vp_hidden_courses.some(
+                      (c) => c.trim().toLowerCase() === course.trim().toLowerCase()
+                    );
                     return (
                       <button
                         key={course}

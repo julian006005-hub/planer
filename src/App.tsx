@@ -305,8 +305,12 @@ function AppShell() {
         res.updatedTermine.length +
         res.addedTermine.length +
         res.deletedIds.length;
+      const useDriveSchedule =
+        latestDataRef.current.einstellungen.cloud_sync_enabled !== false;
       const hasPulledSchedule =
-        res.pulledLiveDays && Object.keys(res.pulledLiveDays).length > 0;
+        !useDriveSchedule &&
+        res.pulledLiveDays &&
+        Object.keys(res.pulledLiveDays).length > 0;
       const hasNewIds = Object.entries(res.confirmedEventIds).some(([id, evId]) => {
         const match = latestDataRef.current.termine.find((t) => String(t.id) === id);
         return match && match.google_event_id !== evId;
@@ -319,7 +323,7 @@ function AppShell() {
           added: res.addedTermine,
           deletedIds: res.deletedIds,
           eventIds: res.confirmedEventIds,
-          pulledLiveDays: res.pulledLiveDays,
+          pulledLiveDays: useDriveSchedule ? undefined : res.pulledLiveDays,
         });
         if (totalChanges > 0) {
           showToast(res.message, "accent");
@@ -930,12 +934,16 @@ function AppShell() {
         if (!connected) return;
         const res = await pullGoogleCalendarNow(latestDataRef.current.termine);
         if (!res.ok) return;
+        const useDriveSchedule =
+          latestDataRef.current.einstellungen.cloud_sync_enabled !== false;
         const hasChanges =
           res.updatedTermine.length +
             res.addedTermine.length +
             res.deletedIds.length >
             0 ||
-          (res.pulledLiveDays && Object.keys(res.pulledLiveDays).length > 0);
+          (!useDriveSchedule &&
+            res.pulledLiveDays &&
+            Object.keys(res.pulledLiveDays).length > 0);
         if (hasChanges) {
           suppressNextPushRef.current = true;
           applyGooglePullResult({
@@ -943,7 +951,7 @@ function AppShell() {
             added: res.addedTermine,
             deletedIds: res.deletedIds,
             eventIds: res.confirmedEventIds,
-            pulledLiveDays: res.pulledLiveDays,
+            pulledLiveDays: useDriveSchedule ? undefined : res.pulledLiveDays,
           });
         }
       })()

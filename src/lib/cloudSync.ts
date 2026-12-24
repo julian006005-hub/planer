@@ -44,7 +44,7 @@ export interface CloudSyncStatus {
   lastError?: string | null;
 }
 
-const LAST_SYNC_TS_KEY = "planer_cloud_sync_ts_v2";
+const LAST_SYNC_TS_KEY = "planer_cloud_sync_ts_v3";
 const SYNC_STATUS_KEY = "planer_cloud_sync_status_v2";
 
 export function getLastCloudSyncTs(): number {

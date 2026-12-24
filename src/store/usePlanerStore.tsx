@@ -259,10 +259,12 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
         }
 
         let nextEinstellungen = prev.einstellungen;
-        if (hasPulledDays) {
-          // Nur fehlende oder auf Geräten ohne eigene VpMobil-Daten übernehmen
+        if (hasPulledDays && prev.einstellungen.cloud_sync_enabled === false) {
+          // Google-Kalender-Stundenplan nur als Notfall-Fallback, wenn Cloud-Sync AUS ist
+          // und das Gerät weder eigene VpMobil-Daten noch einen synchronisierten Standard-Plan hat.
           const hasLocalVp = Boolean(prev.einstellungen.vp_schulnummer?.trim() && prev.einstellungen.vp_pass);
-          if (!hasLocalVp) {
+          const hasStandardPlan = Object.keys(prev.einstellungen.vp_standard_plan ?? {}).length > 0;
+          if (!hasLocalVp && !hasStandardPlan) {
             const mergedLive = {
               ...(prev.einstellungen.vp_live_days ?? {}),
               ...payload.pulledLiveDays,
