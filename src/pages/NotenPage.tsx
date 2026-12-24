@@ -1063,18 +1063,29 @@ export function NotenPage({
               background: "var(--bg-surface)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-pop)",
+              paddingBottom: "var(--safe-bottom)",
             }}
           >
+            {/* Extra Leiste oben für Android-Statusleiste */}
             <div
-              className="flex items-center justify-between border-b px-5 py-4"
+              aria-hidden="true"
+              className="shrink-0 md:hidden"
+              style={{
+                height: "var(--safe-top)",
+                background: "var(--bg-surface)",
+                borderBottom: "1px solid var(--border)",
+              }}
+            />
+            <div
+              className="flex items-center justify-between gap-3 border-b px-5 py-4"
               style={{ borderColor: "var(--border)" }}
             >
               <div>
-                <h2 className="text-[15px] font-semibold">
+                <h2 className="text-[16px] font-semibold">
                   Cevex Synchronisation
                 </h2>
                 <p
-                  className="text-[11.5px]"
+                  className="text-[12px]"
                   style={{ color: "var(--text-muted)" }}
                 >
                   Ohne Playwright – leichtgewichtig per HTTP oder Text-Import.
@@ -1082,11 +1093,16 @@ export function NotenPage({
               </div>
               <button
                 type="button"
+                aria-label="Schließen"
                 onClick={() => setCevexOpen(false)}
-                className="rounded-lg p-1.5 hover:bg-[var(--bg-hover)]"
-                style={{ color: "var(--text-muted)" }}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors hover:bg-[var(--bg-hover)] md:h-9 md:w-9"
+                style={{
+                  background: "var(--bg-subtle)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-secondary)",
+                }}
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" strokeWidth={2.2} />
               </button>
             </div>
 

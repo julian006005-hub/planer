@@ -208,11 +208,20 @@ fs.writeFileSync(bridgePath, bridgeKt, "utf8");
 console.log(`[configure-android] Wrote ${path.relative(root, bridgePath)}`);
 
 // 6. Patch MainActivity.kt (preserve package & TauriActivity base class)
-if (!mainActivity.includes("PlanerUpdaterBridge")) {
+//    - Register PlanerUpdaterBridge (in-app APK install)
+//    - Register native OnBackPressedCallback AFTER WryActivity's callback so
+//      Android 3-button Back & gesture Back navigate inside the app first!
+if (!mainActivity.includes("PlanerBackCallback")) {
   if (!mainActivity.includes("import android.webkit.WebView")) {
     mainActivity = mainActivity.replace(
       /(^\s*package\s+[A-Za-z0-9_.]+[^\r\n]*\r?\n)/m,
       `$1\nimport android.webkit.WebView\n`
+    );
+  }
+  if (!mainActivity.includes("import androidx.activity.OnBackPressedCallback")) {
+    mainActivity = mainActivity.replace(
+      /(^\s*package\s+[A-Za-z0-9_.]+[^\r\n]*\r?\n)/m,
+      `$1\nimport androidx.activity.OnBackPressedCallback\n`
     );
   }
 
@@ -225,12 +234,43 @@ if (!mainActivity.includes("PlanerUpdaterBridge")) {
     classRegex,
     `class MainActivity : TauriActivity() {
   private var updaterBridge: PlanerUpdaterBridge? = null
+  private var appWebView: WebView? = null
+  private var backRegistered: Boolean = false
 
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    appWebView = webView
+
     val bridge = PlanerUpdaterBridge(this)
     updaterBridge = bridge
     webView.addJavascriptInterface(bridge, "PlanerUpdater")
+
+    if (!backRegistered) {
+      backRegistered = true
+      onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+        // Marker: PlanerBackCallback
+        override fun handleOnBackPressed() {
+          val wv = appWebView
+          if (wv == null) {
+            isEnabled = false
+            this@MainActivity.onBackPressedDispatcher.onBackPressed()
+            isEnabled = true
+            return
+          }
+          wv.evaluateJavascript(
+            "(function(){try{return (window.__planerHandleBack && window.__planerHandleBack()) ? '1' : '0';}catch(e){return '0';}})()"
+          ) { result ->
+            if (result != "\\\"1\\\"") {
+              runOnUiThread {
+                isEnabled = false
+                this@MainActivity.onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+              }
+            }
+          }
+        }
+      })
+    }
   }
 
   override fun onResume() {

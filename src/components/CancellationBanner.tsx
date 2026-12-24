@@ -48,11 +48,15 @@ export function CancellationBanner({
             <button
               type="button"
               onClick={onDismiss}
-              className="rounded p-0.5 transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ color: "var(--text-muted)" }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                background: "var(--bg-subtle)",
+                borderColor: "var(--border)",
+                color: "var(--text-secondary)",
+              }}
               aria-label="Schließen"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-4 w-4" strokeWidth={2.2} />
             </button>
           </div>
           <p

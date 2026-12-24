@@ -1756,13 +1756,19 @@ export function PlanerPage() {
 
       {/* === SCHWEBENDE TAGES-DETAILANSICHT ÜBER DEM KALENDER === */}
       {dayOverlayIso && overlayData && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 md:p-8">
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 md:p-8"
+          style={{
+            paddingTop: "calc(var(--safe-top) + 1rem)",
+            paddingBottom: "calc(var(--safe-bottom) + 1rem)",
+          }}
+        >
           <div
             className="animate-fade-in absolute inset-0 bg-black/40"
             onClick={() => setDayOverlayIso(null)}
           />
           <div
-            className="animate-slide-up-soft relative flex max-h-[85vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border"
+            className="animate-slide-up-soft relative flex max-h-full w-full max-w-[640px] flex-col overflow-hidden rounded-2xl border"
             style={{
               background: "var(--bg-surface)",
               borderColor: "var(--border-strong)",
@@ -1797,24 +1803,28 @@ export function PlanerPage() {
                   Klicke auf eine Stunde, Pause oder „+ Eintrag“, um Zeiten &amp; Termine zu planen.
                 </p>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => openNewDrawer(dayOverlayIso)}
-                  className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90"
+                  className="inline-flex h-10 items-center gap-1 rounded-xl px-3.5 text-[12.5px] font-medium text-white transition-opacity hover:opacity-90 md:h-9"
                   style={{ background: "var(--accent)" }}
                 >
-                  <Plus className="h-3.5 w-3.5" />
+                  <Plus className="h-4 w-4" />
                   Eintrag
                 </button>
                 <button
                   type="button"
                   aria-label="Schließen"
                   onClick={() => setDayOverlayIso(null)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-                  style={{ color: "var(--text-muted)" }}
+                  className="flex h-10 w-10 items-center justify-center rounded-xl border transition-colors hover:bg-[var(--bg-hover)] md:h-9 md:w-9"
+                  style={{
+                    background: "var(--bg-subtle)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-secondary)",
+                  }}
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-5 w-5" strokeWidth={2.2} />
                 </button>
               </div>
             </div>
@@ -2061,20 +2071,31 @@ export function PlanerPage() {
               background: "var(--bg-surface)",
               borderColor: "var(--border-strong)",
               boxShadow: "var(--shadow-pop)",
+              paddingBottom: "var(--safe-bottom)",
             }}
           >
+            {/* Extra Leiste oben für Android-Statusleiste (Uhrzeit, WLAN, Akku) */}
             <div
-              className="flex items-center justify-between border-b px-5 py-4"
+              aria-hidden="true"
+              className="shrink-0 md:hidden"
+              style={{
+                height: "var(--safe-top)",
+                background: "var(--bg-surface)",
+                borderBottom: "1px solid var(--border)",
+              }}
+            />
+            <div
+              className="flex items-center justify-between gap-3 border-b px-5 py-4"
               style={{ borderColor: "var(--border)" }}
             >
               <div>
-                <h2 className="text-[15px] font-semibold">
+                <h2 className="text-[16px] font-semibold">
                   {editingId !== null
                     ? "Eintrag bearbeiten"
                     : "Neuer Eintrag"}
                 </h2>
                 <p
-                  className="text-[11.5px]"
+                  className="text-[12px]"
                   style={{ color: "var(--text-muted)" }}
                 >
                   {formatGermanFullDate(fromIsoDate(formDatum))}
@@ -2082,11 +2103,16 @@ export function PlanerPage() {
               </div>
               <button
                 type="button"
+                aria-label="Schließen"
                 onClick={() => setDrawerOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-[var(--bg-hover)]"
-                style={{ color: "var(--text-muted)" }}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors hover:bg-[var(--bg-hover)] md:h-9 md:w-9"
+                style={{
+                  background: "var(--bg-subtle)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-secondary)",
+                }}
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" strokeWidth={2.2} />
               </button>
             </div>
 

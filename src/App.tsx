@@ -25,8 +25,16 @@ import { StoragePage } from "./pages/StoragePage";
 import { PlanerProvider, usePlaner } from "./store/usePlanerStore";
 import type { PageId } from "./types/planer";
 
+declare global {
+  interface Window {
+    __planerHandleBack?: () => boolean;
+  }
+}
+
 function AppShell() {
   const [activePage, setActivePage] = useState<PageId>("dashboard");
+  const activePageRef = useRef<PageId>("dashboard");
+  activePageRef.current = activePage;
   const [jumpSubject, setJumpSubject] = useState<string | null>(null);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
   const [testNotice, setTestNotice] = useState<CancellationSummary | null>(null);
@@ -41,36 +49,42 @@ function AppShell() {
     });
   };
 
-  // Android Zurück-Taste / Browser-Zurück abfangen:
+  // Einheitlicher Zurück-Handler für Android (native OnBackPressedCallback) & Browser:
   // 1. Overlays / Drawer / Noten-Detail / Planer-Unteransicht schließen
   // 2. Vorherige Seite aus dem Verlauf (oder Übersicht) öffnen
-  // 3. Erst auf der leeren Übersicht verlässt man die App
+  // 3. Erst auf der leeren Übersicht darf die App geschlossen werden
   useEffect(() => {
-    window.history.replaceState({ planerRoot: true }, "");
-    window.history.pushState({ planerGuard: true }, "");
-
-    const onPopState = () => {
+    const handleBack = (): boolean => {
       if (runTopBackHandler()) {
-        window.history.pushState({ planerGuard: true }, "");
-        return;
+        return true;
       }
       if (pageHistoryRef.current.length > 0) {
         const prevPage = pageHistoryRef.current.pop()!;
         setActivePage(prevPage);
-        window.history.pushState({ planerGuard: true }, "");
-        return;
+        return true;
       }
-      setActivePage((curr) => {
-        if (curr !== "dashboard") {
-          window.history.pushState({ planerGuard: true }, "");
-          return "dashboard";
-        }
-        return curr;
-      });
+      if (activePageRef.current !== "dashboard") {
+        setActivePage("dashboard");
+        return true;
+      }
+      return false;
+    };
+
+    window.__planerHandleBack = handleBack;
+    window.history.replaceState({ planerRoot: true }, "");
+    window.history.pushState({ planerGuard: true }, "");
+
+    const onPopState = () => {
+      if (handleBack()) {
+        window.history.pushState({ planerGuard: true }, "");
+      }
     };
 
     window.addEventListener("popstate", onPopState);
-    return () => window.removeEventListener("popstate", onPopState);
+    return () => {
+      delete window.__planerHandleBack;
+      window.removeEventListener("popstate", onPopState);
+    };
   }, []);
   const {
     data,
@@ -588,6 +602,14 @@ function AppShell() {
   const isAndroidApp =
     isTauriRuntime() && /android/i.test(navigator.userAgent);
 
+  useEffect(() => {
+    if (isAndroidApp) {
+      document.documentElement.dataset.platform = "android";
+    } else {
+      delete document.documentElement.dataset.platform;
+    }
+  }, [isAndroidApp]);
+
   return (
     <div className="flex h-full w-full overflow-hidden">
       <Sidebar
@@ -600,11 +622,11 @@ function AppShell() {
         {/* Cleaner Schutzstreifen unter der Android-Statusleiste (Uhrzeit, WLAN, Akku) */}
         <div
           aria-hidden="true"
-          className="safe-top shrink-0 border-b md:hidden"
+          className="shrink-0 border-b md:hidden"
           style={{
             background: "var(--bg-app)",
             borderColor: isAndroidApp ? "var(--border)" : "transparent",
-            minHeight: isAndroidApp ? "max(env(safe-area-inset-top, 0px), 30px)" : undefined,
+            height: "var(--safe-top)",
           }}
         />
 
