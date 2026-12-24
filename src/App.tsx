@@ -167,6 +167,29 @@ function AppShell() {
     return () => window.clearTimeout(timer);
   }, [hydrated, appInfo?.version, appInfo?.platform]);
 
+  // Live-Status aus dem nativen Android-PackageInstaller anzeigen (nie mehr still verschlucken!)
+  useEffect(() => {
+    window.__planerOnInstallStatus = (code, message) => {
+      if (code === "ERROR") {
+        setInstallingUpdate(false);
+        setUpdateStatusText(message);
+        showToast(message, "warn");
+      } else if (code === "ABORTED") {
+        setInstallingUpdate(false);
+        setUpdateStatusText(message);
+      } else if (code === "SUCCESS") {
+        setInstallingUpdate(false);
+        setUpdateStatusText(message);
+        showToast(message, "success");
+      } else {
+        setUpdateStatusText(message);
+      }
+    };
+    return () => {
+      delete window.__planerOnInstallStatus;
+    };
+  }, [showToast]);
+
   const handleInstallBannerUpdate = async () => {
     if (!updateNotice?.install) return;
     setInstallingUpdate(true);
@@ -184,13 +207,12 @@ function AppShell() {
         } else if (outcome === "BROWSER_FALLBACK") {
           setUpdateStatusText("Download wurde im Browser geöffnet.");
         } else {
-          setUpdateStatusText("Tippe im Android-Dialog auf ‚Aktualisieren‘.");
-          showToast("Update bereit zur Installation.", "success");
+          setUpdateStatusText("Wird an Android übergeben…");
         }
       }
     } catch (err) {
       setInstallingUpdate(false);
-      setUpdateStatusText(null);
+      setUpdateStatusText(String(err));
       showToast(`Update fehlgeschlagen: ${String(err)}`, "warn");
     }
   };

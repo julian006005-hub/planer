@@ -377,6 +377,20 @@ export function SettingsPage() {
     }
   };
 
+  useEffect(() => {
+    const prev = window.__planerOnInstallStatus;
+    window.__planerOnInstallStatus = (code, message) => {
+      prev?.(code, message);
+      setUpdateMsg(message);
+      if (code === "ERROR" || code === "ABORTED" || code === "SUCCESS") {
+        setInstallingUpdate(false);
+      }
+    };
+    return () => {
+      window.__planerOnInstallStatus = prev;
+    };
+  }, []);
+
   const handleInstallUpdate = async () => {
     if (!pendingUpdate?.install) return;
     setInstallingUpdate(true);
@@ -393,12 +407,12 @@ export function SettingsPage() {
         } else if (outcome === "BROWSER_FALLBACK") {
           showToast("Diese alte App-Version nutzt noch den Browser-Download.", "success");
         } else {
-          setUpdateMsg("Update heruntergeladen – tippe im Android-Dialog auf ‚Aktualisieren‘.");
-          showToast("Update bereit zur Installation.", "success");
+          setUpdateMsg("Wird an Android übergeben…");
         }
       }
     } catch (err) {
       setInstallingUpdate(false);
+      setUpdateMsg(String(err));
       showToast(`Update fehlgeschlagen: ${String(err)}`, "warn");
     }
   };

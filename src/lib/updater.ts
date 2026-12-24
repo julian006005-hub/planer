@@ -21,7 +21,9 @@ declare global {
     PlanerUpdater?: {
       canInstallPackages: () => boolean;
       installApk: (path: string) => string;
+      openLegacyInstaller?: () => string;
     };
+    __planerOnInstallStatus?: (code: string, message: string) => void;
   }
 }
 

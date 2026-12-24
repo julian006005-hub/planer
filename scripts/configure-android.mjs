@@ -66,6 +66,14 @@ if (!manifest.includes("android.permission.REQUEST_INSTALL_PACKAGES")) {
   console.log("[configure-android] Added REQUEST_INSTALL_PACKAGES permission");
 }
 
+if (!manifest.includes("android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION")) {
+  manifest = manifest.replace(
+    /<application\b/,
+    `    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />\n\n    <application`
+  );
+  console.log("[configure-android] Added UPDATE_PACKAGES_WITHOUT_USER_ACTION permission");
+}
+
 if (!manifest.includes("planer_updater_provider")) {
   const providerXml = `
         <provider
@@ -130,30 +138,144 @@ if (!pkgMatch) {
 const pkgName = pkgMatch[1];
 
 // 5. Write PlanerInstallReceiver.kt & PlanerUpdaterBridge.kt next to MainActivity.kt
-//    Uses Android's modern PackageInstaller.Session API (avoids FileProvider URI / parse errors
-//    on Android 10–16) with ACTION_VIEW + ClipData fallback for older/custom ROMs.
+//    Uses Android's modern PackageInstaller.Session API with:
+//    - UPDATE_PACKAGES_WITHOUT_USER_ACTION (allows silent self-updates on Android 12–16 when eligible)
+//    - Foreground Activity launch for STATUS_PENDING_USER_ACTION (never blocked by Android BAL rules)
+//    - Full status/error forwarding back to JS + in-app FileProvider fallback (no browser redirect!)
 const receiverPath = path.join(mainActivityDir, "PlanerInstallReceiver.kt");
 const receiverKt = `package ${pkgName}
 
+import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.webkit.WebView
+import android.widget.Toast
+import org.json.JSONObject
+import java.lang.ref.WeakReference
 
 class PlanerInstallReceiver : BroadcastReceiver() {
+    companion object {
+        @Volatile
+        private var activityRef: WeakReference<Activity>? = null
+
+        @Volatile
+        private var webViewRef: WeakReference<WebView>? = null
+
+        @Volatile
+        private var pendingConfirmIntent: Intent? = null
+
+        @Volatile
+        var lastApkPath: String? = null
+
+        fun attach(activity: Activity, webView: WebView?) {
+            activityRef = WeakReference(activity)
+            if (webView != null) {
+                webViewRef = WeakReference(webView)
+            }
+            val pending = pendingConfirmIntent
+            if (pending != null) {
+                pendingConfirmIntent = null
+                launchConfirm(activity, pending)
+            }
+        }
+
+        fun detach(activity: Activity) {
+            if (activityRef?.get() === activity) {
+                activityRef = null
+            }
+        }
+
+        fun notifyJs(code: String, message: String) {
+            val wv = webViewRef?.get() ?: return
+            val safeCode = JSONObject.quote(code)
+            val safeMsg = JSONObject.quote(message)
+            val act = activityRef?.get()
+            val run = Runnable {
+                try {
+                    wv.evaluateJavascript(
+                        "window.__planerOnInstallStatus && window.__planerOnInstallStatus($safeCode, $safeMsg);",
+                        null
+                    )
+                } catch (_: Exception) {}
+            }
+            if (act != null) {
+                act.runOnUiThread(run)
+            } else {
+                wv.post(run)
+            }
+        }
+
+        private fun launchConfirm(activity: Activity, confirmIntent: Intent) {
+            activity.runOnUiThread {
+                try {
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    activity.startActivity(confirmIntent)
+                } catch (e: Exception) {
+                    notifyJs("ERROR", "Dialog konnte nicht geöffnet werden: \${e.localizedMessage ?: "Unbekannt"}")
+                }
+            }
+        }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            @Suppress("DEPRECATION")
-            val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-            } else {
-                intent.getParcelableExtra(Intent.EXTRA_INTENT)
+        val rawMsg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION")
+                val confirmIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT)
+                }
+                if (confirmIntent != null) {
+                    notifyJs("PENDING_USER_ACTION", "Installationsdialog geöffnet – bitte auf ‚Aktualisieren‘ tippen.")
+                    val act = activityRef?.get()
+                    if (act != null) {
+                        launchConfirm(act, confirmIntent)
+                    } else {
+                        pendingConfirmIntent = confirmIntent
+                        try {
+                            confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(confirmIntent)
+                        } catch (_: Exception) {
+                            // wird in MainActivity.onResume() sofort nachgeholt
+                        }
+                    }
+                } else {
+                    notifyJs("ERROR", "Android hat keinen Installationsdialog geliefert.")
+                }
             }
-            if (confirmIntent != null) {
-                confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(confirmIntent)
+
+            PackageInstaller.STATUS_SUCCESS -> {
+                notifyJs("SUCCESS", "Update installiert! App wird neu gestartet…")
+            }
+
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                notifyJs("ABORTED", "Installation abgebrochen.")
+            }
+
+            else -> {
+                val label = when (status) {
+                    PackageInstaller.STATUS_FAILURE_BLOCKED -> "Von Android blockiert"
+                    PackageInstaller.STATUS_FAILURE_CONFLICT -> "Signatur- oder Versionskonflikt"
+                    PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "APK nicht kompatibel"
+                    PackageInstaller.STATUS_FAILURE_INVALID -> "APK ungültig"
+                    PackageInstaller.STATUS_FAILURE_STORAGE -> "Nicht genügend Speicherplatz"
+                    else -> "Installationsfehler ($status)"
+                }
+                val detail = if (rawMsg.isNotBlank()) "$label: $rawMsg" else label
+                notifyJs("ERROR", detail)
+                val act = activityRef?.get()
+                if (act != null) {
+                    act.runOnUiThread {
+                        Toast.makeText(act, detail, Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         }
     }
@@ -197,6 +319,7 @@ class PlanerUpdaterBridge(private val activity: Activity) {
         if (!file.exists() || file.length() < 1024L * 1024L) {
             return "ERROR:APK-Datei fehlt oder ist unvollständig."
         }
+        PlanerInstallReceiver.lastApkPath = file.absolutePath
 
         if (!canInstallPackages()) {
             pendingApkPath = file.absolutePath
@@ -211,14 +334,20 @@ class PlanerUpdaterBridge(private val activity: Activity) {
                         }
                         activity.startActivity(settingsIntent)
                     }
-                } catch (_: Exception) {
-                    // Fallback: generic security settings handled by user
-                }
+                } catch (_: Exception) {}
             }
             return "PERMISSION_REQUIRED"
         }
 
         return installViaSession(file)
+    }
+
+    @JavascriptInterface
+    fun openLegacyInstaller(): String {
+        val saved = PlanerInstallReceiver.lastApkPath ?: return "ERROR:Keine APK im Cache."
+        val file = File(saved)
+        if (!file.exists()) return "ERROR:APK-Datei fehlt."
+        return launchLegacyViewInstaller(file)
     }
 
     fun resumePendingInstallIfAllowed() {
@@ -232,54 +361,63 @@ class PlanerUpdaterBridge(private val activity: Activity) {
     }
 
     private fun installViaSession(file: File): String {
-        var session: PackageInstaller.Session? = null
-        return try {
-            val packageInstaller = activity.packageManager.packageInstaller
-            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                params.setAppPackageName(activity.packageName)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
-
-            val sessionId = packageInstaller.createSession(params)
-            session = packageInstaller.openSession(sessionId)
-
-            session.openWrite("planer-update.apk", 0, file.length()).use { out ->
-                FileInputStream(file).use { input ->
-                    val buffer = ByteArray(65536)
-                    var read: Int
-                    while (input.read(buffer).also { read = it } != -1) {
-                        out.write(buffer, 0, read)
-                    }
+        PlanerInstallReceiver.notifyJs("INSTALLING", "Update wird an Android übergeben…")
+        Thread {
+            var session: PackageInstaller.Session? = null
+            try {
+                val packageInstaller = activity.packageManager.packageInstaller
+                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    params.setAppPackageName(activity.packageName)
                 }
-                session.fsync(out)
-            }
-
-            val callbackIntent = Intent(activity, PlanerInstallReceiver::class.java).apply {
-                action = "\${activity.packageName}.ACTION_INSTALL_RESULT"
-            }
-            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_MUTABLE
-                } else {
-                    0
+                    params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
                 }
-            val pendingIntent = PendingIntent.getBroadcast(
-                activity,
-                sessionId,
-                callbackIntent,
-                pendingFlags
-            )
 
-            session.commit(pendingIntent.intentSender)
-            session.close()
-            "OK"
-        } catch (_: Exception) {
-            try { session?.abandon() } catch (_: Exception) {}
-            launchLegacyViewInstaller(file)
-        }
+                val sessionId = packageInstaller.createSession(params)
+                session = packageInstaller.openSession(sessionId)
+
+                session.openWrite("base.apk", 0, file.length()).use { out ->
+                    FileInputStream(file).use { input ->
+                        val buffer = ByteArray(65536)
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            out.write(buffer, 0, read)
+                        }
+                    }
+                    session.fsync(out)
+                }
+
+                val callbackIntent = Intent(activity, PlanerInstallReceiver::class.java).apply {
+                    action = "\${activity.packageName}.ACTION_INSTALL_RESULT"
+                }
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        PendingIntent.FLAG_MUTABLE
+                    } else {
+                        0
+                    }
+                val pendingIntent = PendingIntent.getBroadcast(
+                    activity,
+                    sessionId,
+                    callbackIntent,
+                    pendingFlags
+                )
+
+                session.commit(pendingIntent.intentSender)
+                session.close()
+            } catch (e: Exception) {
+                try { session?.abandon() } catch (_: Exception) {}
+                val fallback = launchLegacyViewInstaller(file)
+                if (fallback.startsWith("ERROR:")) {
+                    PlanerInstallReceiver.notifyJs(
+                        "ERROR",
+                        e.localizedMessage ?: fallback.removePrefix("ERROR:")
+                    )
+                }
+            }
+        }.start()
+        return "OK"
     }
 
     private fun launchLegacyViewInstaller(file: File): String {
@@ -298,6 +436,7 @@ class PlanerUpdaterBridge(private val activity: Activity) {
             activity.runOnUiThread {
                 activity.startActivity(intent)
             }
+            PlanerInstallReceiver.notifyJs("PENDING_USER_ACTION", "Installationsdialog geöffnet – bitte auf ‚Aktualisieren‘ tippen.")
             "OK"
         } catch (e: Exception) {
             "ERROR:\${e.localizedMessage ?: "Installer konnte nicht gestartet werden."}"
@@ -341,6 +480,7 @@ if (!mainActivity.includes("PlanerBackCallback")) {
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
     appWebView = webView
+    PlanerInstallReceiver.attach(this, webView)
 
     val bridge = PlanerUpdaterBridge(this)
     updaterBridge = bridge
@@ -376,7 +516,13 @@ if (!mainActivity.includes("PlanerBackCallback")) {
 
   override fun onResume() {
     super.onResume()
+    PlanerInstallReceiver.attach(this, appWebView)
     updaterBridge?.resumePendingInstallIfAllowed()
+  }
+
+  override fun onPause() {
+    PlanerInstallReceiver.detach(this)
+    super.onPause()
   }
 `
   );
