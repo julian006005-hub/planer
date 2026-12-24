@@ -106,6 +106,20 @@ if (!manifest.includes("PlanerInstallReceiver")) {
   console.log("[configure-android] Added PlanerInstallReceiver for PackageInstaller sessions");
 }
 
+if (!manifest.includes("PlanerUpdatedReceiver")) {
+  const updatedXml = `
+        <receiver
+            android:name=".PlanerUpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>`;
+  manifest = manifest.replace("</application>", updatedXml);
+  console.log("[configure-android] Added PlanerUpdatedReceiver for post-update cleanup & relaunch");
+}
+
 fs.writeFileSync(manifestPath, manifest, "utf8");
 
 // 4. Find generated MainActivity.kt (supports package folders under java/ or kotlin/)
@@ -190,11 +204,13 @@ class PlanerInstallReceiver : BroadcastReceiver() {
 
         fun notifyJs(code: String, message: String) {
             val wv = webViewRef?.get() ?: return
+            val act = activityRef?.get()
+            if (act != null && (act.isFinishing || act.isDestroyed)) return
             val safeCode = JSONObject.quote(code)
             val safeMsg = JSONObject.quote(message)
-            val act = activityRef?.get()
             val run = Runnable {
                 try {
+                    if (act != null && (act.isFinishing || act.isDestroyed)) return@Runnable
                     wv.evaluateJavascript(
                         "window.__planerOnInstallStatus && window.__planerOnInstallStatus($safeCode, $safeMsg);",
                         null
@@ -209,8 +225,16 @@ class PlanerInstallReceiver : BroadcastReceiver() {
         }
 
         private fun launchConfirm(activity: Activity, confirmIntent: Intent) {
+            if (activity.isFinishing || activity.isDestroyed) {
+                pendingConfirmIntent = confirmIntent
+                return
+            }
             activity.runOnUiThread {
                 try {
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        pendingConfirmIntent = confirmIntent
+                        return@runOnUiThread
+                    }
                     confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     activity.startActivity(confirmIntent)
                 } catch (e: Exception) {
@@ -252,6 +276,9 @@ class PlanerInstallReceiver : BroadcastReceiver() {
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
+                try {
+                    lastApkPath?.let { java.io.File(it).delete() }
+                } catch (_: Exception) {}
                 notifyJs("SUCCESS", "Update installiert! App wird neu gestartet…")
             }
 
@@ -283,6 +310,36 @@ class PlanerInstallReceiver : BroadcastReceiver() {
 `;
 fs.writeFileSync(receiverPath, receiverKt, "utf8");
 console.log(`[configure-android] Wrote ${path.relative(root, receiverPath)}`);
+
+const updatedReceiverPath = path.join(mainActivityDir, "PlanerUpdatedReceiver.kt");
+const updatedReceiverKt = `package ${pkgName}
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import java.io.File
+
+class PlanerUpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        try {
+            File(context.cacheDir, "planer-update.apk").delete()
+            File(context.cacheDir, "planer-update.apk.part").delete()
+        } catch (_: Exception) {}
+        try {
+            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                context.startActivity(launch)
+            }
+        } catch (_: Exception) {
+            // Android kann Auto-Start nach Background-Update drosseln
+        }
+    }
+}
+`;
+fs.writeFileSync(updatedReceiverPath, updatedReceiverKt, "utf8");
+console.log(`[configure-android] Wrote ${path.relative(root, updatedReceiverPath)}`);
 
 const bridgePath = path.join(mainActivityDir, "PlanerUpdaterBridge.kt");
 const bridgeKt = `package ${pkgName}
@@ -366,6 +423,14 @@ class PlanerUpdaterBridge(private val activity: Activity) {
             var session: PackageInstaller.Session? = null
             try {
                 val packageInstaller = activity.packageManager.packageInstaller
+                // Alte/hängende Update-Sessions sauber abbrechen, damit kein Cache-/Quota-Konflikt entsteht
+                try {
+                    for (info in packageInstaller.mySessions) {
+                        if (info.installerPackageName == activity.packageName) {
+                            try { packageInstaller.abandonSession(info.sessionId) } catch (_: Exception) {}
+                        }
+                    }
+                } catch (_: Exception) {}
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     params.setAppPackageName(activity.packageName)
@@ -533,7 +598,7 @@ if (!mainActivity.includes("PlanerBackCallback")) {
 
 // 7. Keep @JavascriptInterface methods safe from R8/ProGuard shrinking
 const proguardPath = path.join(appDir, "proguard-rules.pro");
-const keepRule = `\n-keepclassmembers class ${pkgName}.PlanerUpdaterBridge {\n    @android.webkit.JavascriptInterface <methods>;\n}\n-keep class ${pkgName}.PlanerInstallReceiver { *; }\n`;
+const keepRule = `\n-keepclassmembers class ${pkgName}.PlanerUpdaterBridge {\n    @android.webkit.JavascriptInterface <methods>;\n}\n-keep class ${pkgName}.PlanerInstallReceiver { *; }\n-keep class ${pkgName}.PlanerUpdatedReceiver { *; }\n`;
 if (fs.existsSync(proguardPath)) {
   const existing = fs.readFileSync(proguardPath, "utf8");
   if (!existing.includes("PlanerUpdaterBridge")) {

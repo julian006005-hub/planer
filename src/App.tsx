@@ -9,8 +9,11 @@ import {
   buildCloudSyncSignature,
   getLastCloudSyncTs,
   hasAnyMeaningfulData,
+  loadCloudSyncStatus,
+  normalizeCloudSignature,
   pullCloudSnapshot,
   pushCloudSnapshot,
+  saveCloudSyncStatus,
   setLastCloudSyncTs,
 } from "./lib/cloudSync";
 import { isGoogleConnected, pullGoogleCalendarNow, syncGoogleCalendarNow } from "./lib/googleCalendar";
@@ -122,6 +125,7 @@ function AppShell() {
   const lastPullTsRef = useRef<number>(0);
   const suppressNextPushRef = useRef<boolean>(false);
   const cloudPullDoneRef = useRef<boolean>(false);
+  const cloudPullInFlightRef = useRef<boolean>(false);
   const lastCloudPullTsRef = useRef<number>(0);
   const lastCloudSigRef = useRef<string>("");
   const suppressCloudPushRef = useRef<boolean>(false);
@@ -345,39 +349,114 @@ function AppShell() {
   const cloudSig = useMemo(() => buildCloudSyncSignature(data), [data]);
   const cloudSyncEnabled = data.einstellungen.cloud_sync_enabled !== false;
 
-  // Automatischer Geräte-Sync über Google Drive (Filter, Design, Plan, Noten, Termine – OHNE Passwörter!)
+  // Automatischer Geräte-Sync über Google Drive (Windows = Hauptquelle, gegenseitig live!):
+  // - Fehlt die Cloud-Datei -> Gerät (bevorzugt Windows) lädt seinen Stand SOFORT hoch!
+  // - Handy übernimmt Windows-Stand jederzeit (auch ohne manuelles Ändern).
+  // - Macht das Handy eine Änderung -> pushed in 0,6 s -> Windows übernimmt in ≤ 15 s (oder sofort beim Fokus).
   const runCloudPull = useMemo(
     () => async (force = false) => {
       if (latestDataRef.current.einstellungen.cloud_sync_enabled === false) {
         cloudPullDoneRef.current = true;
         return;
       }
+      if (cloudPullInFlightRef.current) return;
       const now = Date.now();
-      if (!force && now - lastCloudPullTsRef.current < 20_000) return;
+      if (!force && now - lastCloudPullTsRef.current < 10_000) return;
       const connected = await isGoogleConnected();
       if (!connected) {
         cloudPullDoneRef.current = true;
         return;
       }
+      cloudPullInFlightRef.current = true;
       lastCloudPullTsRef.current = now;
+      try {
+
+      const device = (appInfo?.platform || "app").toLowerCase();
+      const isWindows = device.includes("windows");
+      const localHasData = hasAnyMeaningfulData(latestDataRef.current);
+      const localTs = getLastCloudSyncTs();
+      const localSig = buildCloudSyncSignature(latestDataRef.current);
 
       const res = await pullCloudSnapshot();
       cloudPullDoneRef.current = true;
-      if (!res.ok) return;
+      if (!res.ok) {
+        saveCloudSyncStatus({
+          ...loadCloudSyncStatus(),
+          lastError: res.error || "Google-Drive-Sync nicht erreichbar.",
+        });
+        return;
+      }
 
-      const localTs = getLastCloudSyncTs();
-      if (res.envelope) {
-        const localEmpty = !hasAnyMeaningfulData(latestDataRef.current);
-        if (res.envelope.updatedAt > localTs || localEmpty) {
-          suppressCloudPushRef.current = true;
-          suppressNextPushRef.current = true;
-          setLastCloudSyncTs(res.envelope.updatedAt);
-          applyCloudSnapshot(res.envelope.payload);
-          lastCloudSigRef.current = JSON.stringify(res.envelope.payload);
-          if (localTs > 0 && res.envelope.device !== (appInfo?.platform || "app")) {
-            showToast("Filter & Einstellungen vom anderen Gerät übernommen.", "accent");
+      // Fall 1: Noch keine Sync-Datei in Google Drive -> lokalen Stand (Windows bevorzugt!) sofort anlegen!
+      if (!res.envelope) {
+        if (localHasData) {
+          const pushRes = await pushCloudSnapshot(latestDataRef.current, device);
+          if (pushRes.ok) {
+            lastCloudSigRef.current = localSig;
           }
         }
+        return;
+      }
+
+      const remote = res.envelope;
+      const remoteSig = normalizeCloudSignature(remote.payload);
+      const remoteIsWindows = (remote.device || "").toLowerCase().includes("windows");
+
+      // Fall 2: Schon exakt identisch -> nur Status aktualisieren!
+      if (remoteSig === localSig) {
+        lastCloudSigRef.current = localSig;
+        if (remote.updatedAt > localTs) {
+          setLastCloudSyncTs(remote.updatedAt);
+        }
+        saveCloudSyncStatus({
+          lastSyncedAt: Math.max(remote.updatedAt, localTs, Date.now()),
+          lastDevice: remote.device,
+          lastError: null,
+        });
+        return;
+      }
+
+      // Fall 3: Windows hat beim allerersten Abgleich Priorität über ältere/unvollständige Handy-Stände!
+      if (isWindows && localHasData && localTs === 0 && !remoteIsWindows) {
+        const pushRes = await pushCloudSnapshot(latestDataRef.current, device);
+        if (pushRes.ok) {
+          lastCloudSigRef.current = localSig;
+        }
+        return;
+      }
+
+      // Fall 4: Remote ist neuer, ODER lokales Gerät ist leer, ODER Android hat noch nie Windows-Stand geladen
+      const shouldPullRemote =
+        !localHasData ||
+        remote.updatedAt > localTs ||
+        (!isWindows && remoteIsWindows && localTs === 0);
+
+      if (shouldPullRemote) {
+        suppressCloudPushRef.current = true;
+        suppressNextPushRef.current = true;
+        setLastCloudSyncTs(remote.updatedAt);
+        applyCloudSnapshot(remote.payload, remote.device);
+        lastCloudSigRef.current = remoteSig;
+        saveCloudSyncStatus({
+          lastSyncedAt: remote.updatedAt,
+          lastDevice: remote.device,
+          lastError: null,
+        });
+        if (localTs > 0 && remote.device !== device) {
+          showToast("Filter, Plan & Ziele synchronisiert.", "accent");
+        }
+        return;
+      }
+
+      // Fall 5: Lokaler Stand ist neuer / maßgeblich (z. B. Windows hat Änderungen, die noch nicht in der Cloud sind)
+      if (localHasData && (remote.updatedAt < localTs || (isWindows && remoteIsWindows))) {
+        const pushRes = await pushCloudSnapshot(latestDataRef.current, device);
+        if (pushRes.ok) {
+          lastCloudSigRef.current = localSig;
+        }
+      }
+      } finally {
+        cloudPullInFlightRef.current = false;
       }
     },
     [applyCloudSnapshot, appInfo?.platform, showToast]
@@ -387,29 +466,43 @@ function AppShell() {
     if (!hydrated || !cloudSyncEnabled) return;
 
     void runCloudPull(true);
-    const interval = window.setInterval(() => void runCloudPull(false), 60_000);
-    const onFocus = () => void runCloudPull(false);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void runCloudPull(false);
+      }
+    }, 15_000);
+    const onFocus = () => void runCloudPull(true);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") void runCloudPull(false);
+      if (document.visibilityState === "visible") void runCloudPull(true);
     };
     const onGoogleConnected = () => void runCloudPull(true);
     const onManualCloudSync = () => {
       void (async () => {
-        await runCloudPull(true);
         const connected = await isGoogleConnected();
         if (!connected) {
           showToast("Bitte zuerst mit Google anmelden.", "warn");
           return;
         }
-        const pushRes = await pushCloudSnapshot(
-          latestDataRef.current,
-          appInfo?.platform || "app"
-        );
-        if (pushRes.ok) {
-          lastCloudSigRef.current = buildCloudSyncSignature(latestDataRef.current);
-          showToast("Geräte-Sync über Google abgeschlossen.", "success");
+        const device = (appInfo?.platform || "app").toLowerCase();
+        const isWindows = device.includes("windows");
+        // Auf Windows zuerst den eigenen Stand hochdrücken, wenn er maßgeblich ist;
+        // auf Android erst frisch ziehen (Windows-Priorität!).
+        if (isWindows && hasAnyMeaningfulData(latestDataRef.current)) {
+          const pushRes = await pushCloudSnapshot(latestDataRef.current, device);
+          if (pushRes.ok) {
+            lastCloudSigRef.current = buildCloudSyncSignature(latestDataRef.current);
+            showToast("Windows-Stand für Handy hochgeladen.", "success");
+          } else {
+            showToast(pushRes.error || "Geräte-Sync fehlgeschlagen.", "warn");
+          }
+          return;
+        }
+        await runCloudPull(true);
+        const st = loadCloudSyncStatus();
+        if (st.lastError) {
+          showToast(st.lastError, "warn");
         } else {
-          showToast(pushRes.error || "Geräte-Sync fehlgeschlagen.", "warn");
+          showToast("Mit Windows/Google abgeglichen.", "success");
         }
       })();
     };
@@ -428,7 +521,7 @@ function AppShell() {
     };
   }, [hydrated, cloudSyncEnabled, runCloudPull, appInfo?.platform, showToast]);
 
-  // Änderungen an Filtern, Design, Plan, Noten oder Terminen nach 1,8 s automatisch in Google Drive sichern
+  // Änderungen an Filtern, Zielen, Design, Plan, Noten oder Terminen nach 0,6 s live in Google Drive sichern
   useEffect(() => {
     if (!hydrated || !cloudSyncEnabled) return;
 
@@ -455,14 +548,12 @@ function AppShell() {
     cloudPushTimerRef.current = window.setTimeout(async () => {
       const connected = await isGoogleConnected();
       if (!connected) return;
-      const pushRes = await pushCloudSnapshot(
-        latestDataRef.current,
-        appInfo?.platform || "app"
-      );
+      const device = (appInfo?.platform || "app").toLowerCase();
+      const pushRes = await pushCloudSnapshot(latestDataRef.current, device);
       if (pushRes.ok) {
         lastCloudSigRef.current = buildCloudSyncSignature(latestDataRef.current);
       }
-    }, 1800);
+    }, 600);
 
     return () => {
       if (cloudPushTimerRef.current) {

@@ -38,7 +38,14 @@ export interface CloudSyncEnvelope {
   payload: CloudSyncPayload;
 }
 
-const LAST_SYNC_TS_KEY = "planer_cloud_sync_ts_v1";
+export interface CloudSyncStatus {
+  lastSyncedAt?: number;
+  lastDevice?: string;
+  lastError?: string | null;
+}
+
+const LAST_SYNC_TS_KEY = "planer_cloud_sync_ts_v2";
+const SYNC_STATUS_KEY = "planer_cloud_sync_status_v2";
 
 export function getLastCloudSyncTs(): number {
   const raw = window.localStorage.getItem(LAST_SYNC_TS_KEY);
@@ -52,6 +59,26 @@ export function setLastCloudSyncTs(ts: number): void {
   }
 }
 
+export function loadCloudSyncStatus(): CloudSyncStatus {
+  try {
+    const raw = window.localStorage.getItem(SYNC_STATUS_KEY);
+    return raw ? (JSON.parse(raw) as CloudSyncStatus) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveCloudSyncStatus(status: CloudSyncStatus): void {
+  try {
+    window.localStorage.setItem(SYNC_STATUS_KEY, JSON.stringify(status));
+    window.dispatchEvent(
+      new CustomEvent("planer:cloud-sync-status", { detail: status })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 /**
  * Erstellt einen bereinigten Snapshot OHNE Passwörter oder Tokens!
  */
@@ -62,7 +89,7 @@ export function buildCloudSyncPayload(data: PlanerData): CloudSyncPayload {
     vp_known_courses: [...(s.vp_known_courses ?? [])].sort(),
     vp_standard_plan: s.vp_standard_plan ?? {},
     vp_live_days: s.vp_live_days ?? {},
-    bundesland: s.bundesland,
+    bundesland: s.bundesland ?? "",
     cached_holidays: s.cached_holidays ?? [],
     theme_mode: s.theme_mode,
     accent_color: s.accent_color,
@@ -70,16 +97,42 @@ export function buildCloudSyncPayload(data: PlanerData): CloudSyncPayload {
     warn_color: s.warn_color,
     warn_tage_arbeit: s.warn_tage_arbeit,
     warn_notenpunkte: s.warn_notenpunkte,
-    dashboard_focus: s.dashboard_focus,
-    dashboard_widgets: s.dashboard_widgets,
-    subject_targets: s.subject_targets,
+    dashboard_focus: s.dashboard_focus ?? { mode: "auto" },
+    dashboard_widgets: s.dashboard_widgets ?? [],
+    subject_targets: s.subject_targets ?? {},
     noten: data.noten ?? [],
     termine: data.termine ?? [],
   };
 }
 
+/**
+ * Normalisiert auch vom Server geladene Payloads auf exakt dieselbe Feld-Reihenfolge,
+ * damit gezogene und lokale Signaturen immer 1:1 übereinstimmen.
+ */
+export function normalizeCloudSignature(payload: CloudSyncPayload): string {
+  return JSON.stringify({
+    vp_hidden_courses: [...(payload.vp_hidden_courses ?? [])].sort(),
+    vp_known_courses: [...(payload.vp_known_courses ?? [])].sort(),
+    vp_standard_plan: payload.vp_standard_plan ?? {},
+    vp_live_days: payload.vp_live_days ?? {},
+    bundesland: payload.bundesland ?? "",
+    cached_holidays: payload.cached_holidays ?? [],
+    theme_mode: payload.theme_mode,
+    accent_color: payload.accent_color,
+    highlight_color: payload.highlight_color,
+    warn_color: payload.warn_color,
+    warn_tage_arbeit: payload.warn_tage_arbeit,
+    warn_notenpunkte: payload.warn_notenpunkte,
+    dashboard_focus: payload.dashboard_focus ?? { mode: "auto" },
+    dashboard_widgets: payload.dashboard_widgets ?? [],
+    subject_targets: payload.subject_targets ?? {},
+    noten: payload.noten ?? [],
+    termine: payload.termine ?? [],
+  });
+}
+
 export function buildCloudSyncSignature(data: PlanerData): string {
-  return JSON.stringify(buildCloudSyncPayload(data));
+  return normalizeCloudSignature(buildCloudSyncPayload(data));
 }
 
 export function hasAnyMeaningfulData(data: PlanerData): boolean {
@@ -141,8 +194,18 @@ export async function pushCloudSnapshot(
       json: JSON.stringify(envelope),
     });
     setLastCloudSyncTs(updatedAt);
+    saveCloudSyncStatus({
+      lastSyncedAt: updatedAt,
+      lastDevice: device,
+      lastError: null,
+    });
     return { ok: true, updatedAt };
   } catch (err) {
-    return { ok: false, error: String(err) };
+    const msg = String(err);
+    saveCloudSyncStatus({
+      ...loadCloudSyncStatus(),
+      lastError: msg,
+    });
+    return { ok: false, error: msg };
   }
 }

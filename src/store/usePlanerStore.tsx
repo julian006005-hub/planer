@@ -52,7 +52,7 @@ interface PlanerContextValue {
     pulledLiveDays?: Record<string, StandardPlanSlot[]>;
   }) => void;
   attachGoogleEventIds: (eventIds: Record<string, string>) => void;
-  applyCloudSnapshot: (payload: CloudSyncPayload) => void;
+  applyCloudSnapshot: (payload: CloudSyncPayload, sourceDevice?: string) => void;
   addNote: (note: Omit<NoteEntry, "id">) => void;
   addNotesBulk: (entries: NoteEntry[]) => void;
   replaceNotes: (entries: NoteEntry[]) => void;
@@ -287,75 +287,89 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
     []
   );
 
-  const applyCloudSnapshot = useCallback((payload: CloudSyncPayload) => {
-    setData((prev) => {
-      const s = prev.einstellungen;
-      const hasLocalVp = Boolean(s.vp_schulnummer?.trim() && s.vp_pass);
-      const nextStd =
-        Object.keys(payload.vp_standard_plan ?? {}).length > 0 && !hasLocalVp
-          ? payload.vp_standard_plan
-          : Object.keys(s.vp_standard_plan ?? {}).length === 0
-            ? payload.vp_standard_plan ?? {}
+  const applyCloudSnapshot = useCallback(
+    (payload: CloudSyncPayload, sourceDevice?: string) => {
+      setData((prev) => {
+        const s = prev.einstellungen;
+        const fromWindows = (sourceDevice ?? "").toLowerCase().includes("windows");
+        const hasLocalVp = Boolean(s.vp_schulnummer?.trim() && s.vp_pass);
+        const remoteHasStd = Object.keys(payload.vp_standard_plan ?? {}).length > 0;
+        const remoteHasLive = Object.keys(payload.vp_live_days ?? {}).length > 0;
+
+        // Windows ist Hauptquelle für den Stundenplan – Handy übernimmt ihn auch dann,
+        // wenn lokal bereits Zugangsdaten eingetragen wurden.
+        const nextStd =
+          remoteHasStd && (fromWindows || !hasLocalVp || Object.keys(s.vp_standard_plan ?? {}).length === 0)
+            ? payload.vp_standard_plan
             : s.vp_standard_plan;
-      const nextLive =
-        Object.keys(payload.vp_live_days ?? {}).length > 0 && !hasLocalVp
-          ? { ...(s.vp_live_days ?? {}), ...payload.vp_live_days }
-          : Object.keys(s.vp_live_days ?? {}).length === 0
-            ? payload.vp_live_days ?? {}
+        const nextLive =
+          remoteHasLive && (fromWindows || !hasLocalVp || Object.keys(s.vp_live_days ?? {}).length === 0)
+            ? payload.vp_live_days
             : s.vp_live_days;
 
-      const nextNoten =
-        (payload.noten?.length ?? 0) > 0 || prev.noten.length === 0
-          ? payload.noten ?? prev.noten
-          : prev.noten;
+        const nextNoten =
+          (payload.noten?.length ?? 0) > 0 || prev.noten.length === 0
+            ? payload.noten ?? prev.noten
+            : prev.noten;
 
-      const nextTermine =
-        (payload.termine?.length ?? 0) > 0 || prev.termine.length === 0
-          ? payload.termine ?? prev.termine
-          : prev.termine;
+        const nextTermine =
+          (payload.termine?.length ?? 0) > 0 || prev.termine.length === 0
+            ? payload.termine ?? prev.termine
+            : prev.termine;
 
-      return {
-        ...prev,
-        noten: nextNoten,
-        termine: nextTermine,
-        einstellungen: {
-          ...s,
-          // Kurs-Filter & Design/Schwellen IMMER vom neueren Cloud-Stand übernehmen!
-          vp_hidden_courses: Array.isArray(payload.vp_hidden_courses)
-            ? payload.vp_hidden_courses
-            : s.vp_hidden_courses,
-          vp_known_courses:
-            Array.isArray(payload.vp_known_courses) && payload.vp_known_courses.length > 0
-              ? payload.vp_known_courses
-              : s.vp_known_courses,
-          vp_standard_plan: nextStd,
-          vp_live_days: nextLive,
-          bundesland: payload.bundesland ?? s.bundesland,
-          cached_holidays:
-            payload.cached_holidays && payload.cached_holidays.length > 0
-              ? payload.cached_holidays
-              : s.cached_holidays,
-          theme_mode: payload.theme_mode ?? s.theme_mode,
-          accent_color: payload.accent_color ?? s.accent_color,
-          highlight_color: payload.highlight_color ?? s.highlight_color,
-          warn_color: payload.warn_color ?? s.warn_color,
-          warn_tage_arbeit: payload.warn_tage_arbeit ?? s.warn_tage_arbeit,
-          warn_notenpunkte: payload.warn_notenpunkte ?? s.warn_notenpunkte,
-          dashboard_focus: payload.dashboard_focus ?? s.dashboard_focus,
-          dashboard_widgets: payload.dashboard_widgets ?? s.dashboard_widgets,
-          subject_targets: payload.subject_targets ?? s.subject_targets,
-          // Lokale Passwörter & gerätespezifische Werte bleiben strikt unangetastet!
-          vp_pass: s.vp_pass,
-          cevex_pass: s.cevex_pass,
-          active_cloud: s.active_cloud,
-          cloud_folder_stacks: s.cloud_folder_stacks,
-          last_cevex_sync_date: s.last_cevex_sync_date,
-          last_vp_sync_date: s.last_vp_sync_date,
-        },
-      };
-    });
-    setIsPreviewData(false);
-  }, []);
+        return {
+          ...prev,
+          noten: nextNoten,
+          termine: nextTermine,
+          einstellungen: {
+            ...s,
+            // Kurs-Filter, Ziele & Design/Schwellen immer synchron übernehmen!
+            vp_hidden_courses: Array.isArray(payload.vp_hidden_courses)
+              ? payload.vp_hidden_courses
+              : s.vp_hidden_courses,
+            vp_known_courses:
+              Array.isArray(payload.vp_known_courses) && payload.vp_known_courses.length > 0
+                ? payload.vp_known_courses
+                : s.vp_known_courses,
+            vp_standard_plan: nextStd,
+            vp_live_days: nextLive,
+            bundesland:
+              payload.bundesland !== undefined && payload.bundesland !== ""
+                ? payload.bundesland
+                : s.bundesland,
+            cached_holidays:
+              payload.cached_holidays && payload.cached_holidays.length > 0
+                ? payload.cached_holidays
+                : s.cached_holidays,
+            theme_mode: payload.theme_mode ?? s.theme_mode,
+            accent_color: payload.accent_color ?? s.accent_color,
+            highlight_color: payload.highlight_color ?? s.highlight_color,
+            warn_color: payload.warn_color ?? s.warn_color,
+            warn_tage_arbeit: payload.warn_tage_arbeit ?? s.warn_tage_arbeit,
+            warn_notenpunkte: payload.warn_notenpunkte ?? s.warn_notenpunkte,
+            dashboard_focus: payload.dashboard_focus ?? s.dashboard_focus,
+            dashboard_widgets:
+              Array.isArray(payload.dashboard_widgets) && payload.dashboard_widgets.length > 0
+                ? payload.dashboard_widgets
+                : s.dashboard_widgets,
+            subject_targets:
+              payload.subject_targets && typeof payload.subject_targets === "object"
+                ? payload.subject_targets
+                : s.subject_targets,
+            // Lokale Passwörter & gerätespezifische Werte bleiben strikt unangetastet!
+            vp_pass: s.vp_pass,
+            cevex_pass: s.cevex_pass,
+            active_cloud: s.active_cloud,
+            cloud_folder_stacks: s.cloud_folder_stacks,
+            last_cevex_sync_date: s.last_cevex_sync_date,
+            last_vp_sync_date: s.last_vp_sync_date,
+          },
+        };
+      });
+      setIsPreviewData(false);
+    },
+    []
+  );
 
   const addNote = useCallback((note: Omit<NoteEntry, "id">) => {
     setData((prev) => ({

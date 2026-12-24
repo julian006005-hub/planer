@@ -19,6 +19,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { CleanSelect } from "../components/CleanSelect";
 import { CleanTimePicker } from "../components/CleanTimePicker";
 import { SegmentedControl } from "../components/SegmentedControl";
+import { loadCloudSyncStatus, type CloudSyncStatus } from "../lib/cloudSync";
 import { GERMAN_STATES, fetchHolidaysForState } from "../lib/holidays";
 import {
   syncVpMobilReferenceWeek,
@@ -226,6 +227,18 @@ export function SettingsPage() {
     connected: boolean;
     email?: string | null;
   }>({ hasCredentials: false, connected: false, email: null });
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() =>
+    loadCloudSyncStatus()
+  );
+
+  useEffect(() => {
+    const onStatus = (ev: Event) => {
+      const detail = (ev as CustomEvent<CloudSyncStatus>).detail;
+      if (detail) setCloudSyncStatus(detail);
+    };
+    window.addEventListener("planer:cloud-sync-status", onStatus);
+    return () => window.removeEventListener("planer:cloud-sync-status", onStatus);
+  }, []);
 
   const [oneDriveState, setOneDriveState] = useState<{
     connected: boolean;
@@ -705,6 +718,21 @@ export function SettingsPage() {
                           ? `Verknüpft mit ${googleState.email} · ohne Passwörter`
                           : "Synchronisiert PC & Handy automatisch über deinen Google-Account · ohne Passwörter"}
                       </span>
+                      {cloudSyncStatus.lastError ? (
+                        <span className="mt-0.5 block text-[11px] font-medium" style={{ color: "var(--warn)" }}>
+                          Sync-Fehler: {cloudSyncStatus.lastError}
+                        </span>
+                      ) : cloudSyncStatus.lastSyncedAt ? (
+                        <span className="mt-0.5 block text-[11px]" style={{ color: "var(--success)" }}>
+                          Zuletzt abgeglichen:{" "}
+                          {new Date(cloudSyncStatus.lastSyncedAt).toLocaleTimeString("de-DE", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            second: "2-digit",
+                          })}
+                          {cloudSyncStatus.lastDevice ? ` (${cloudSyncStatus.lastDevice})` : ""}
+                        </span>
+                      ) : null}
                     </span>
                   </label>
                   <button

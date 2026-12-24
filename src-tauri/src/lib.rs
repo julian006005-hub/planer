@@ -268,6 +268,7 @@ async fn download_android_update(app: tauri::AppHandle, url: String) -> Result<S
     let _ = std::fs::remove_file(&target_path);
 
     let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(180))
         .user_agent("planer-updater/1.0")
         .build()

@@ -148,8 +148,13 @@ export async function checkForAppUpdate(
             onProgress?.(100);
           }
         });
-        const { relaunch } = await import("@tauri-apps/plugin-process");
-        await relaunch();
+        await new Promise((resolve) => window.setTimeout(resolve, 300));
+        try {
+          const { relaunch } = await import("@tauri-apps/plugin-process");
+          await relaunch();
+        } catch {
+          // Installer startet die neue Version meist selbstständig neu
+        }
         return "OK";
       },
     };

@@ -479,15 +479,16 @@ async fn ensure_sync_folder(client: &reqwest::Client, token: &str) -> Result<Str
         .await
         .map_err(|e| format!("Drive-Sync-Ordnerfehler: {e}"))?;
 
-    if resp.status().is_success() {
-        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
-        if let Some(id) = body["files"]
-            .as_array()
-            .and_then(|arr| arr.first())
-            .and_then(|f| f["id"].as_str())
-        {
-            return Ok(id.to_string());
-        }
+    if !resp.status().is_success() {
+        return Err(format!("Sync-Ordner-Suche HTTP {}", resp.status().as_u16()));
+    }
+    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    if let Some(id) = body["files"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|f| f["id"].as_str())
+    {
+        return Ok(id.to_string());
     }
 
     let payload = serde_json::json!({
