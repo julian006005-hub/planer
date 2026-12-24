@@ -240,6 +240,75 @@ fn open_url_native(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| format!("Konnte Link nicht öffnen: {e}"))
 }
 
+#[tauri::command]
+async fn download_android_update(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    use std::io::Write;
+    use tauri::Emitter;
+
+    let cache_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| format!("Cache-Verzeichnis nicht verfügbar: {e}"))?;
+    std::fs::create_dir_all(&cache_dir)
+        .map_err(|e| format!("Cache-Ordner konnte nicht erstellt werden: {e}"))?;
+
+    let target_path = cache_dir.join("planer-update.apk");
+    let _ = std::fs::remove_file(&target_path);
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(180))
+        .user_agent("planer-updater/1.0")
+        .build()
+        .map_err(|e| format!("HTTP-Client-Fehler: {e}"))?;
+
+    let mut resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Download fehlgeschlagen: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Download-Fehler HTTP {}", resp.status().as_u16()));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u8 = 255;
+
+    let mut file = std::fs::File::create(&target_path)
+        .map_err(|e| format!("APK-Datei konnte nicht angelegt werden: {e}"))?;
+
+    let _ = app.emit("android-update-progress", 0u8);
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Download unterbrochen: {e}"))?
+    {
+        file.write_all(&chunk)
+            .map_err(|e| format!("Schreibfehler beim Speichern: {e}"))?;
+        downloaded += chunk.len() as u64;
+        if total > 0 {
+            let pct = ((downloaded.saturating_mul(100)) / total).min(99) as u8;
+            if pct != last_pct {
+                last_pct = pct;
+                let _ = app.emit("android-update-progress", pct);
+            }
+        }
+    }
+
+    file.flush()
+        .map_err(|e| format!("APK konnte nicht finalisiert werden: {e}"))?;
+
+    if downloaded < 1024 * 1024 {
+        let _ = std::fs::remove_file(&target_path);
+        return Err("Heruntergeladene Datei ist zu klein oder ungültig.".to_string());
+    }
+
+    let _ = app.emit("android-update-progress", 100u8);
+    Ok(target_path.to_string_lossy().into_owned())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default()
@@ -283,7 +352,8 @@ pub fn run() {
             google_sync_calendar,
             google_pull_calendar,
             check_remote_update,
-            open_url_native
+            open_url_native,
+            download_android_update
         ])
         .run(tauri::generate_context!())
         .expect("Fehler beim Starten von planer.");

@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { isTauriRuntime } from "./persistence";
+
+export type InstallOutcome =
+  | "OK"
+  | "PERMISSION_REQUIRED"
+  | "BROWSER_FALLBACK";
 
 export interface UpdateCheckResult {
   available: boolean;
@@ -7,7 +13,16 @@ export interface UpdateCheckResult {
   notes?: string;
   error?: string;
   isAndroidDownload?: boolean;
-  install?: (onProgress?: (percent: number) => void) => Promise<void>;
+  install?: (onProgress?: (percent: number) => void) => Promise<InstallOutcome | void>;
+}
+
+declare global {
+  interface Window {
+    PlanerUpdater?: {
+      canInstallPackages: () => boolean;
+      installApk: (path: string) => string;
+    };
+  }
 }
 
 function compareVersions(a: string, b: string): number {
@@ -26,8 +41,8 @@ function compareVersions(a: string, b: string): number {
 /**
  * Prüft plattformübergreifend auf Updates:
  * - Windows/Desktop: signierter 1-Klick-Install über `tauri-plugin-updater`.
- * - Android: prüft `latest.json` direkt über Rust (`reqwest`) und öffnet den
- *   direkten APK-Download in Chrome über `tauri-plugin-opener`.
+ * - Android: lädt die signierte APK direkt im Hintergrund in den App-Cache
+ *   und startet den nativen Android-Paket-Installer ohne Browser-Umleitung.
  */
 export async function checkForAppUpdate(
   currentVersion?: string,
@@ -44,7 +59,7 @@ export async function checkForAppUpdate(
     (platform ?? "").toLowerCase().includes("android") ||
     /android/i.test(navigator.userAgent);
 
-  // Android-Pfad: latest.json direkt abrufen & APK-Link im Systembrowser öffnen
+  // Android-Pfad: In-App Download mit Fortschritt + nativer Installer (FileProvider)
   if (isAndroid) {
     try {
       const info = await invoke<{
@@ -60,8 +75,37 @@ export async function checkForAppUpdate(
           notes: info.notes || undefined,
           isAndroidDownload: true,
           install: async (onProgress) => {
-            onProgress?.(100);
-            await invoke("open_url_native", { url: info.androidUrl });
+            const bridge = window.PlanerUpdater;
+            if (!bridge) {
+              // Fallback nur für sehr alte APK-Builds ohne native Updater-Bridge
+              onProgress?.(100);
+              await invoke("open_url_native", { url: info.androidUrl });
+              return "BROWSER_FALLBACK";
+            }
+
+            onProgress?.(0);
+            const unlisten = await listen<number>("android-update-progress", (event) => {
+              if (typeof event.payload === "number") {
+                onProgress?.(event.payload);
+              }
+            });
+
+            try {
+              const apkPath = await invoke<string>("download_android_update", {
+                url: info.androidUrl,
+              });
+              onProgress?.(100);
+              const result = bridge.installApk(apkPath);
+              if (result === "PERMISSION_REQUIRED") {
+                return "PERMISSION_REQUIRED";
+              }
+              if (result.startsWith("ERROR:")) {
+                throw new Error(result.slice(6) || "Installer konnte nicht gestartet werden.");
+              }
+              return "OK";
+            } finally {
+              unlisten();
+            }
           },
         };
       }
@@ -104,6 +148,7 @@ export async function checkForAppUpdate(
         });
         const { relaunch } = await import("@tauri-apps/plugin-process");
         await relaunch();
+        return "OK";
       },
     };
   } catch (err) {

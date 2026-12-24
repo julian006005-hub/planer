@@ -381,10 +381,20 @@ export function SettingsPage() {
     setInstallingUpdate(true);
     setUpdateProgress(0);
     try {
-      await pendingUpdate.install((pct) => setUpdateProgress(pct));
+      const outcome = await pendingUpdate.install((pct) => setUpdateProgress(pct));
       if (pendingUpdate.isAndroidDownload) {
         setInstallingUpdate(false);
-        showToast("APK-Download im Browser geöffnet.", "success");
+        if (outcome === "PERMISSION_REQUIRED") {
+          setUpdateMsg(
+            "Bitte einmalig ‚Aus dieser Quelle installieren‘ erlauben – das Update startet danach sofort automatisch."
+          );
+          showToast("Einmalige Freigabe in den Android-Einstellungen nötig.", "warn");
+        } else if (outcome === "BROWSER_FALLBACK") {
+          showToast("Diese alte App-Version nutzt noch den Browser-Download.", "success");
+        } else {
+          setUpdateMsg("Update heruntergeladen – tippe im Android-Dialog auf ‚Aktualisieren‘.");
+          showToast("Update bereit zur Installation.", "success");
+        }
       }
     } catch (err) {
       setInstallingUpdate(false);
@@ -932,9 +942,7 @@ export function SettingsPage() {
                 )}
                 {installingUpdate
                   ? `Lädt… ${updateProgress}%`
-                  : pendingUpdate.isAndroidDownload
-                    ? `v${pendingUpdate.version} laden`
-                    : `v${pendingUpdate.version} installieren`}
+                  : `v${pendingUpdate.version} installieren`}
               </button>
             ) : (
               <button

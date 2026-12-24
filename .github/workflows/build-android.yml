@@ -51,6 +51,9 @@ jobs:
       - name: Initialize Tauri Android project
         run: npx tauri android init --ci
 
+      - name: Apply custom icons & in-app updater bridge
+        run: node scripts/configure-android.mjs
+
       - name: Build Android APK (arm64-v8a)
         env:
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
