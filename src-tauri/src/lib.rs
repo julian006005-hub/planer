@@ -153,6 +153,16 @@ async fn google_drive_delete(app: tauri::AppHandle, file_id: String) -> Result<S
 }
 
 #[tauri::command]
+async fn google_cloud_sync_pull(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    google::cloud_sync_pull(&app).await
+}
+
+#[tauri::command]
+async fn google_cloud_sync_push(app: tauri::AppHandle, json: String) -> Result<String, String> {
+    google::cloud_sync_push(&app, json).await
+}
+
+#[tauri::command]
 async fn google_sync_calendar(
     app: tauri::AppHandle,
     standard_plan: std::collections::BTreeMap<String, Vec<vpmobil::StandardPlanSlot>>,
@@ -357,6 +367,8 @@ pub fn run() {
             google_drive_create_folder,
             google_drive_upload_bytes,
             google_drive_delete,
+            google_cloud_sync_pull,
+            google_cloud_sync_push,
             google_sync_calendar,
             google_pull_calendar,
             check_remote_update,

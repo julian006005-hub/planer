@@ -153,11 +153,19 @@ export function DashboardPage({
   const [arrangeMode, setArrangeMode] = useState(false);
   const [draggingId, setDraggingId] = useState<DashboardModuleId | null>(null);
   const [dragOverId, setDragOverId] = useState<DashboardModuleId | null>(null);
+  const [ghostDrag, setGhostDrag] = useState<{
+    id: DashboardModuleId;
+    x: number;
+    y: number;
+  } | null>(null);
   const [resizingState, setResizingState] = useState<{
     id: DashboardModuleId;
     span: number;
     height: number;
   } | null>(null);
+
+  const widgetsRef = useRef(widgets);
+  widgetsRef.current = widgets;
 
   const popoverRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -382,17 +390,6 @@ export function DashboardPage({
     updateSetting("dashboard_widgets", next);
   };
 
-  const reorderWidgets = (from: DashboardModuleId, to: DashboardModuleId) => {
-    if (from === to) return;
-    const next = [...widgets];
-    const fromIdx = next.findIndex((w) => w.id === from);
-    const toIdx = next.findIndex((w) => w.id === to);
-    if (fromIdx === -1 || toIdx === -1) return;
-    const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved);
-    commitWidgets(next);
-  };
-
   const setWidgetVisible = (id: DashboardModuleId, visible: boolean) => {
     commitWidgets(widgets.map((w) => (w.id === id ? { ...w, visible } : w)));
   };
@@ -473,6 +470,73 @@ export function DashboardPage({
   const visibleWidgets = widgets.filter((w) => w.visible);
   const hiddenWidgets = widgets.filter((w) => !w.visible);
 
+  // Zuverlässiges Pointer-Events Drag-and-Drop (funktioniert in Tauri 2 Windows WebView2!)
+  const startWidgetDrag = (e: React.PointerEvent, id: DashboardModuleId) => {
+    if (!arrangeMode || resizingState) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button")) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let active = false;
+    let currentOver: DashboardModuleId | null = null;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!active) {
+        if (Math.hypot(dx, dy) < 5) return;
+        active = true;
+        setDraggingId(id);
+      }
+      ev.preventDefault();
+      setGhostDrag({ id, x: ev.clientX, y: ev.clientY });
+
+      const hit = document
+        .elementsFromPoint(ev.clientX, ev.clientY)
+        .find((el) => el.hasAttribute("data-dashboard-widget")) as
+        | HTMLElement
+        | undefined;
+      const overId = (hit?.dataset.dashboardWidget as DashboardModuleId) ?? null;
+      if (overId !== currentOver) {
+        currentOver = overId;
+        setDragOverId(overId);
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      setDraggingId(null);
+      setDragOverId(null);
+      setGhostDrag(null);
+    };
+
+    const onUp = () => {
+      if (active && currentOver && currentOver !== id) {
+        const next = [...widgetsRef.current];
+        const fromIdx = next.findIndex((w) => w.id === id);
+        const toIdx = next.findIndex((w) => w.id === currentOver);
+        if (fromIdx !== -1 && toIdx !== -1) {
+          const [moved] = next.splice(fromIdx, 1);
+          next.splice(toIdx, 0, moved);
+          commitWidgets(next);
+        }
+      }
+      cleanup();
+    };
+
+    const onCancel = () => {
+      cleanup();
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+  };
+
   const renderArrangeBar = (cfg: DashboardWidgetConfig) => {
     if (!arrangeMode) return null;
     const liveSpan =
@@ -480,7 +544,9 @@ export function DashboardPage({
     const visIdx = visibleWidgets.findIndex((w) => w.id === cfg.id);
     return (
       <div
-        className="flex items-center justify-between gap-2 border-b px-3 py-2 select-none"
+        onPointerDown={(e) => startWidgetDrag(e, cfg.id)}
+        title="Zum Verschieben ziehen"
+        className="flex cursor-grab items-center justify-between gap-2 border-b px-3 py-2 select-none active:cursor-grabbing md:touch-none"
         style={{
           borderColor: "var(--border)",
           background: "var(--bg-subtle)",
@@ -1296,38 +1362,7 @@ export function DashboardPage({
     return (
       <section
         key={cfg.id}
-        draggable={arrangeMode && !resizingState}
-        onDragStart={(e) => {
-          if (!arrangeMode || resizingState) {
-            e.preventDefault();
-            return;
-          }
-          setDraggingId(cfg.id);
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/plain", cfg.id);
-        }}
-        onDragOver={(e) => {
-          if (!arrangeMode || !draggingId || resizingState) return;
-          e.preventDefault();
-          if (dragOverId !== cfg.id) setDragOverId(cfg.id);
-        }}
-        onDragLeave={() => {
-          if (dragOverId === cfg.id) setDragOverId(null);
-        }}
-        onDrop={(e) => {
-          if (!arrangeMode || resizingState) return;
-          e.preventDefault();
-          const from =
-            draggingId ||
-            (e.dataTransfer.getData("text/plain") as DashboardModuleId);
-          if (from) reorderWidgets(from, cfg.id);
-          setDraggingId(null);
-          setDragOverId(null);
-        }}
-        onDragEnd={() => {
-          setDraggingId(null);
-          setDragOverId(null);
-        }}
+        data-dashboard-widget={cfg.id}
         className={`relative flex flex-col rounded-xl border ${
           isResizing ? "" : "transition-all duration-180"
         } ${overrideSpanClass ?? spanToGridClass(effectiveSpan)}`}
@@ -1557,6 +1592,24 @@ export function DashboardPage({
           ) : (
             visibleWidgets.map((cfg) => renderWidgetCard(cfg))
           )}
+        </div>
+      )}
+      {/* Schwebende Vorschau beim Ziehen eines Dashboard-Moduls */}
+      {ghostDrag && (
+        <div
+          className="pointer-events-none fixed z-[90] flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-semibold"
+          style={{
+            left: ghostDrag.x,
+            top: ghostDrag.y,
+            transform: "translate(-50%, -50%)",
+            background: "var(--bg-surface)",
+            borderColor: "var(--accent)",
+            color: "var(--accent)",
+            boxShadow: "var(--shadow-pop)",
+          }}
+        >
+          <GripVertical className="h-3.5 w-3.5 shrink-0" />
+          <span>{WIDGET_LABELS[ghostDrag.id]}</span>
         </div>
       )}
     </div>

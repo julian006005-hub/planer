@@ -224,7 +224,8 @@ export function SettingsPage() {
   const [googleState, setGoogleState] = useState<{
     hasCredentials: boolean;
     connected: boolean;
-  }>({ hasCredentials: false, connected: false });
+    email?: string | null;
+  }>({ hasCredentials: false, connected: false, email: null });
 
   const [oneDriveState, setOneDriveState] = useState<{
     connected: boolean;
@@ -235,7 +236,7 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    invoke<{ hasCredentials: boolean; connected: boolean }>("google_status")
+    invoke<{ hasCredentials: boolean; connected: boolean; email?: string | null }>("google_status")
       .then((res) => setGoogleState(res))
       .catch(() => {});
     invoke<{ connected: boolean; rootPath: string | null }>("onedrive_status")
@@ -663,6 +664,49 @@ export function SettingsPage() {
                   </button>
                 )}
               </div>
+
+              {googleState.connected && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5"
+                  style={{
+                    background: "var(--bg-surface)",
+                    borderColor: "var(--border)",
+                  }}
+                >
+                  <label className="flex min-w-0 cursor-pointer items-center gap-2.5 text-[12px]">
+                    <input
+                      type="checkbox"
+                      checked={s.cloud_sync_enabled !== false}
+                      onChange={(e) =>
+                        updateSetting("cloud_sync_enabled", e.target.checked)
+                      }
+                      className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-medium" style={{ color: "var(--text-primary)" }}>
+                        Geräte-Sync über Google (Filter, Plan, Noten, Design)
+                      </span>
+                      <span className="block text-[11px]" style={{ color: "var(--text-muted)" }}>
+                        {googleState.email
+                          ? `Verknüpft mit ${googleState.email} · ohne Passwörter`
+                          : "Synchronisiert PC & Handy automatisch über deinen Google-Account · ohne Passwörter"}
+                      </span>
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent("planer:cloud-sync-now"))}
+                    className="shrink-0 rounded-md border px-2.5 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      background: "var(--bg-subtle)",
+                      borderColor: "var(--border-strong)",
+                      color: "var(--text-primary)",
+                    }}
+                  >
+                    Jetzt abgleichen
+                  </button>
+                </div>
+              )}
 
               {!googleState.hasCredentials && !googleState.connected && (
                 <div className="flex flex-wrap items-center gap-2 text-[11.5px]" style={{ color: "var(--text-muted)" }}>

@@ -456,6 +456,236 @@ pub async fn delete_drive_item(app: &AppHandle, file_id: &str) -> Result<String,
 }
 
 // ============================================================
+// GERÄTE-SYNC ÜBER GOOGLE DRIVE (OHNE SERVER, OHNE PASSWÖRTER)
+// ============================================================
+
+const SYNC_FOLDER_NAME: &str = "planer. Sync";
+const SYNC_FILE_NAME: &str = "planer-cloud-sync-v1.json";
+
+fn sync_ids_cache() -> &'static tokio::sync::Mutex<Option<(String, Option<String>)>> {
+    static CACHE: OnceLock<tokio::sync::Mutex<Option<(String, Option<String>)>>> = OnceLock::new();
+    CACHE.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+async fn ensure_sync_folder(client: &reqwest::Client, token: &str) -> Result<String, String> {
+    let query = format!(
+        "name = '{SYNC_FOLDER_NAME}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+    );
+    let resp = client
+        .get("https://www.googleapis.com/drive/v3/files")
+        .bearer_auth(token)
+        .query(&[("q", query.as_str()), ("pageSize", "5"), ("fields", "files(id,name)")])
+        .send()
+        .await
+        .map_err(|e| format!("Drive-Sync-Ordnerfehler: {e}"))?;
+
+    if resp.status().is_success() {
+        let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        if let Some(id) = body["files"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|f| f["id"].as_str())
+        {
+            return Ok(id.to_string());
+        }
+    }
+
+    let payload = serde_json::json!({
+        "name": SYNC_FOLDER_NAME,
+        "mimeType": "application/vnd.google-apps.folder",
+        "parents": ["root"]
+    });
+    let create_resp = client
+        .post("https://www.googleapis.com/drive/v3/files")
+        .bearer_auth(token)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Sync-Ordner erstellen fehlgeschlagen: {e}"))?;
+
+    if !create_resp.status().is_success() {
+        return Err(format!(
+            "Sync-Ordner HTTP {}",
+            create_resp.status().as_u16()
+        ));
+    }
+    let created: serde_json::Value = create_resp.json().await.map_err(|e| e.to_string())?;
+    created["id"]
+        .as_str()
+        .map(|s| s.to_string())
+        .ok_or_else(|| "Sync-Ordner-ID fehlt.".to_string())
+}
+
+async fn find_sync_file_id(
+    client: &reqwest::Client,
+    token: &str,
+    folder_id: &str,
+) -> Result<Option<String>, String> {
+    let query = format!("name = '{SYNC_FILE_NAME}' and '{folder_id}' in parents and trashed = false");
+    let resp = client
+        .get("https://www.googleapis.com/drive/v3/files")
+        .bearer_auth(token)
+        .query(&[
+            ("q", query.as_str()),
+            ("pageSize", "5"),
+            ("orderBy", "modifiedTime desc"),
+            ("fields", "files(id,modifiedTime)"),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("Sync-Dateisuche fehlgeschlagen: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Sync-Suche HTTP {}", resp.status().as_u16()));
+    }
+    let body: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    Ok(body["files"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .and_then(|f| f["id"].as_str())
+        .map(|s| s.to_string()))
+}
+
+pub async fn cloud_sync_pull(app: &AppHandle) -> Result<Option<String>, String> {
+    let token = get_valid_access_token(app).await?;
+    let client = http_client();
+
+    let (folder_id, cached_file_id) = {
+        let mut cache = sync_ids_cache().lock().await;
+        if let Some((fid, f_id)) = cache.clone() {
+            (fid, f_id)
+        } else {
+            let fid = ensure_sync_folder(client, &token).await?;
+            let f_id = find_sync_file_id(client, &token, &fid).await?;
+            *cache = Some((fid.clone(), f_id.clone()));
+            (fid, f_id)
+        }
+    };
+
+    let file_id = match cached_file_id {
+        Some(id) => id,
+        None => {
+            let found = find_sync_file_id(client, &token, &folder_id).await?;
+            if let Some(ref id) = found {
+                let mut cache = sync_ids_cache().lock().await;
+                *cache = Some((folder_id.clone(), Some(id.clone())));
+            }
+            match found {
+                Some(id) => id,
+                None => return Ok(None),
+            }
+        }
+    };
+
+    let url = format!("https://www.googleapis.com/drive/v3/files/{file_id}?alt=media");
+    let resp = client
+        .get(&url)
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("Cloud-Sync-Download fehlgeschlagen: {e}"))?;
+
+    if resp.status().as_u16() == 404 {
+        let mut cache = sync_ids_cache().lock().await;
+        *cache = None;
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(format!("Cloud-Sync-Pull HTTP {}", resp.status().as_u16()));
+    }
+
+    let text = resp.text().await.map_err(|e| e.to_string())?;
+    Ok(Some(text))
+}
+
+pub async fn cloud_sync_push(app: &AppHandle, json: String) -> Result<String, String> {
+    let token = get_valid_access_token(app).await?;
+    let client = http_client();
+
+    let (_folder_id, cached_file_id) = {
+        let mut cache = sync_ids_cache().lock().await;
+        if let Some((fid, f_id)) = cache.clone() {
+            (fid, f_id)
+        } else {
+            let fid = ensure_sync_folder(client, &token).await?;
+            let f_id = find_sync_file_id(client, &token, &fid).await?;
+            *cache = Some((fid.clone(), f_id.clone()));
+            (fid, f_id)
+        }
+    };
+
+    if let Some(file_id) = cached_file_id {
+        let url = format!(
+            "https://www.googleapis.com/upload/drive/v3/files/{file_id}?uploadType=media"
+        );
+        let resp = client
+            .patch(&url)
+            .bearer_auth(&token)
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .body(json.clone())
+            .send()
+            .await
+            .map_err(|e| format!("Cloud-Sync-Upload fehlgeschlagen: {e}"))?;
+
+        if resp.status().is_success() {
+            return Ok(file_id);
+        }
+        if resp.status().as_u16() != 404 {
+            return Err(format!("Cloud-Sync-Push HTTP {}", resp.status().as_u16()));
+        }
+        // Falls Datei im Drive gelöscht wurde -> Cache leeren und neu anlegen
+        let mut cache = sync_ids_cache().lock().await;
+        *cache = None;
+    }
+
+    let target_folder = ensure_sync_folder(client, &token).await?;
+    let boundary = "planer_cloud_sync_boundary";
+    let metadata = serde_json::json!({
+        "name": SYNC_FILE_NAME,
+        "parents": [target_folder],
+        "mimeType": "application/json"
+    });
+    let mut body = Vec::new();
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{}\r\n--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n",
+            metadata
+        )
+        .as_bytes(),
+    );
+    body.extend_from_slice(json.as_bytes());
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let resp = client
+        .post("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
+        .bearer_auth(&token)
+        .header(
+            "Content-Type",
+            format!("multipart/related; boundary={boundary}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("Cloud-Sync-Erstellung fehlgeschlagen: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "Cloud-Sync-Create HTTP {}",
+            resp.status().as_u16()
+        ));
+    }
+
+    let created: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+    let new_id = created["id"]
+        .as_str()
+        .map(|s| s.to_string())
+        .ok_or_else(|| "Cloud-Sync-Datei-ID fehlt.".to_string())?;
+    let mut cache = sync_ids_cache().lock().await;
+    *cache = Some((target_folder, Some(new_id.clone())));
+    Ok(new_id)
+}
+
+// ============================================================
 // GOOGLE KALENDER v3 – KATEGORISIERTER & DUPLIKATFREIER SYNC
 // ============================================================
 

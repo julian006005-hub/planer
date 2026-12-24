@@ -22,7 +22,7 @@ export function CancellationBanner({
       key={`${notice.dateIso}-${notice.headline}`}
       role="alert"
       aria-live="polite"
-      className="animate-top-right-in safe-top-banner fixed right-4 z-50 w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-xl border"
+      className="animate-top-right-in pointer-events-auto w-full overflow-hidden rounded-xl border"
       style={{
         background: "var(--bg-surface)",
         borderColor: "var(--warn-border)",

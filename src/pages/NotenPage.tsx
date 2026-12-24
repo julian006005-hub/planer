@@ -11,7 +11,7 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CleanDatePicker } from "../components/CleanDatePicker";
 import { CleanSelect } from "../components/CleanSelect";
 import { CleanTimePicker } from "../components/CleanTimePicker";
@@ -467,6 +467,21 @@ export function NotenPage({
       showToast(res.message, "warn");
     }
   };
+
+  const handleRunCevexSyncRef = useRef(handleRunCevexSync);
+  handleRunCevexSyncRef.current = handleRunCevexSync;
+
+  // Pull-to-Refresh in der Noten-Ansicht: startet direkt den Cevex-Sync!
+  useEffect(() => {
+    const onPullRefresh = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ page?: string; register?: (p: Promise<unknown>) => void }>).detail;
+      if (detail?.page !== "noten") return;
+      const promise = handleRunCevexSyncRef.current();
+      detail.register?.(promise);
+    };
+    window.addEventListener("planer:pull-refresh", onPullRefresh);
+    return () => window.removeEventListener("planer:pull-refresh", onPullRefresh);
+  }, []);
 
   useEffect(() => {
     if (initialSubject) {

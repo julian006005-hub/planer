@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CancellationBanner } from "./components/CancellationBanner";
+import { PullToRefresh } from "./components/PullToRefresh";
 import { Sidebar } from "./components/Sidebar";
 import { Toast } from "./components/Toast";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { runTopBackHandler } from "./lib/backStack";
+import {
+  buildCloudSyncSignature,
+  getLastCloudSyncTs,
+  hasAnyMeaningfulData,
+  pullCloudSnapshot,
+  pushCloudSnapshot,
+  setLastCloudSyncTs,
+} from "./lib/cloudSync";
 import { isGoogleConnected, pullGoogleCalendarNow, syncGoogleCalendarNow } from "./lib/googleCalendar";
 import { sendNativeNotification } from "./lib/notifications";
 import { isTauriRuntime } from "./lib/persistence";
-import { checkForAppUpdate } from "./lib/updater";
+import { checkForAppUpdate, type UpdateCheckResult } from "./lib/updater";
 import { syncVpMobilReferenceWeek } from "./lib/liveSync";
 import {
   detectCancellationNotice,
@@ -38,6 +48,12 @@ function AppShell() {
   const [jumpSubject, setJumpSubject] = useState<string | null>(null);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
   const [testNotice, setTestNotice] = useState<CancellationSummary | null>(null);
+  const [updateNotice, setUpdateNotice] = useState<UpdateCheckResult | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState(0);
+  const [updateStatusText, setUpdateStatusText] = useState<string | null>(null);
+  const updateCheckedRef = useRef(false);
   const pageHistoryRef = useRef<PageId[]>([]);
   const initialPullDoneRef = useRef(false);
 
@@ -93,6 +109,7 @@ function AppShell() {
     updateSettings,
     applyGooglePullResult,
     attachGoogleEventIds,
+    applyCloudSnapshot,
     showToast,
   } = usePlaner();
   const autoSyncTimerRef = useRef<number | null>(null);
@@ -104,6 +121,11 @@ function AppShell() {
   const lastHorizonRef = useRef<string>("");
   const lastPullTsRef = useRef<number>(0);
   const suppressNextPushRef = useRef<boolean>(false);
+  const cloudPullDoneRef = useRef<boolean>(false);
+  const lastCloudPullTsRef = useRef<number>(0);
+  const lastCloudSigRef = useRef<string>("");
+  const suppressCloudPushRef = useRef<boolean>(false);
+  const cloudPushTimerRef = useRef<number | null>(null);
   const pendingDirtyDatesRef = useRef<Set<string>>(new Set());
   const needsFullSyncRef = useRef(false);
   const latestDataRef = useRef(data);
@@ -125,20 +147,53 @@ function AppShell() {
     ]
   );
 
-  // Einmalige, stille Update-Prüfung im Hintergrund beim Start (Windows & Android!)
+  // Update-Prüfung bei JEDEM App-Start (Windows & Android):
+  // Zeigt oben rechts ein Pop-up mit 1-Klick-Install + echte System-Benachrichtigung!
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || updateCheckedRef.current) return;
+    updateCheckedRef.current = true;
     const timer = window.setTimeout(async () => {
       const res = await checkForAppUpdate(appInfo?.version, appInfo?.platform);
       if (res.available && res.version) {
-        showToast(
-          `Update v${res.version} verfügbar — unter Einstellungen ${res.isAndroidDownload ? "herunterladbar" : "installierbar"}.`,
-          "accent"
+        setUpdateNotice(res);
+        setUpdateDismissed(false);
+        setUpdateStatusText(null);
+        void sendNativeNotification(
+          `planer. · Update v${res.version} verfügbar`,
+          res.notes || "Tippe hier, um die neueste Version in der App zu installieren."
         );
       }
-    }, 3500);
+    }, 1800);
     return () => window.clearTimeout(timer);
-  }, [hydrated, appInfo?.version, appInfo?.platform, showToast]);
+  }, [hydrated, appInfo?.version, appInfo?.platform]);
+
+  const handleInstallBannerUpdate = async () => {
+    if (!updateNotice?.install) return;
+    setInstallingUpdate(true);
+    setUpdateProgress(0);
+    setUpdateStatusText("Wird heruntergeladen…");
+    try {
+      const outcome = await updateNotice.install((pct) => setUpdateProgress(pct));
+      if (updateNotice.isAndroidDownload) {
+        setInstallingUpdate(false);
+        if (outcome === "PERMISSION_REQUIRED") {
+          setUpdateStatusText(
+            "Bitte einmalig ‚Aus dieser Quelle installieren‘ erlauben – startet danach automatisch."
+          );
+          showToast("Einmalige Android-Freigabe nötig.", "warn");
+        } else if (outcome === "BROWSER_FALLBACK") {
+          setUpdateStatusText("Download wurde im Browser geöffnet.");
+        } else {
+          setUpdateStatusText("Tippe im Android-Dialog auf ‚Aktualisieren‘.");
+          showToast("Update bereit zur Installation.", "success");
+        }
+      }
+    } catch (err) {
+      setInstallingUpdate(false);
+      setUpdateStatusText(null);
+      showToast(`Update fehlgeschlagen: ${String(err)}`, "warn");
+    }
+  };
 
   // Automatische tägliche VpMobil24-Aktualisierung beim App-Start:
   // Stellt sicher, dass Standard-Plan (inkl. MA1, SK1, if1, if2 & 7./8. Stunde) und
@@ -264,6 +319,135 @@ function AppShell() {
       window.removeEventListener("planer:google-connected", onGoogleConnected);
     };
   }, [hydrated, applyGooglePullResult, showToast]);
+
+  const cloudSig = useMemo(() => buildCloudSyncSignature(data), [data]);
+  const cloudSyncEnabled = data.einstellungen.cloud_sync_enabled !== false;
+
+  // Automatischer Geräte-Sync über Google Drive (Filter, Design, Plan, Noten, Termine – OHNE Passwörter!)
+  const runCloudPull = useMemo(
+    () => async (force = false) => {
+      if (latestDataRef.current.einstellungen.cloud_sync_enabled === false) {
+        cloudPullDoneRef.current = true;
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - lastCloudPullTsRef.current < 20_000) return;
+      const connected = await isGoogleConnected();
+      if (!connected) {
+        cloudPullDoneRef.current = true;
+        return;
+      }
+      lastCloudPullTsRef.current = now;
+
+      const res = await pullCloudSnapshot();
+      cloudPullDoneRef.current = true;
+      if (!res.ok) return;
+
+      const localTs = getLastCloudSyncTs();
+      if (res.envelope) {
+        const localEmpty = !hasAnyMeaningfulData(latestDataRef.current);
+        if (res.envelope.updatedAt > localTs || localEmpty) {
+          suppressCloudPushRef.current = true;
+          suppressNextPushRef.current = true;
+          setLastCloudSyncTs(res.envelope.updatedAt);
+          applyCloudSnapshot(res.envelope.payload);
+          lastCloudSigRef.current = JSON.stringify(res.envelope.payload);
+          if (localTs > 0 && res.envelope.device !== (appInfo?.platform || "app")) {
+            showToast("Filter & Einstellungen vom anderen Gerät übernommen.", "accent");
+          }
+        }
+      }
+    },
+    [applyCloudSnapshot, appInfo?.platform, showToast]
+  );
+
+  useEffect(() => {
+    if (!hydrated || !cloudSyncEnabled) return;
+
+    void runCloudPull(true);
+    const interval = window.setInterval(() => void runCloudPull(false), 60_000);
+    const onFocus = () => void runCloudPull(false);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void runCloudPull(false);
+    };
+    const onGoogleConnected = () => void runCloudPull(true);
+    const onManualCloudSync = () => {
+      void (async () => {
+        await runCloudPull(true);
+        const connected = await isGoogleConnected();
+        if (!connected) {
+          showToast("Bitte zuerst mit Google anmelden.", "warn");
+          return;
+        }
+        const pushRes = await pushCloudSnapshot(
+          latestDataRef.current,
+          appInfo?.platform || "app"
+        );
+        if (pushRes.ok) {
+          lastCloudSigRef.current = buildCloudSyncSignature(latestDataRef.current);
+          showToast("Geräte-Sync über Google abgeschlossen.", "success");
+        } else {
+          showToast(pushRes.error || "Geräte-Sync fehlgeschlagen.", "warn");
+        }
+      })();
+    };
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("planer:google-connected", onGoogleConnected);
+    window.addEventListener("planer:cloud-sync-now", onManualCloudSync);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("planer:google-connected", onGoogleConnected);
+      window.removeEventListener("planer:cloud-sync-now", onManualCloudSync);
+    };
+  }, [hydrated, cloudSyncEnabled, runCloudPull, appInfo?.platform, showToast]);
+
+  // Änderungen an Filtern, Design, Plan, Noten oder Terminen nach 1,8 s automatisch in Google Drive sichern
+  useEffect(() => {
+    if (!hydrated || !cloudSyncEnabled) return;
+
+    if (suppressCloudPushRef.current) {
+      suppressCloudPushRef.current = false;
+      lastCloudSigRef.current = cloudSig;
+      return;
+    }
+
+    if (!cloudPullDoneRef.current) {
+      return;
+    }
+
+    if (!lastCloudSigRef.current) {
+      lastCloudSigRef.current = cloudSig;
+      return;
+    }
+
+    if (cloudSig === lastCloudSigRef.current) return;
+
+    if (cloudPushTimerRef.current) {
+      window.clearTimeout(cloudPushTimerRef.current);
+    }
+    cloudPushTimerRef.current = window.setTimeout(async () => {
+      const connected = await isGoogleConnected();
+      if (!connected) return;
+      const pushRes = await pushCloudSnapshot(
+        latestDataRef.current,
+        appInfo?.platform || "app"
+      );
+      if (pushRes.ok) {
+        lastCloudSigRef.current = buildCloudSyncSignature(latestDataRef.current);
+      }
+    }, 1800);
+
+    return () => {
+      if (cloudPushTimerRef.current) {
+        window.clearTimeout(cloudPushTimerRef.current);
+      }
+    };
+  }, [hydrated, cloudSyncEnabled, cloudSig, appInfo?.platform]);
 
   // Intelligenter, nicht-destruktiver Google Kalender Sync:
   // - Wartet auf `hydrated`, damit NIE zweimal oder mit Demo-Daten synchronisiert wird!
@@ -610,6 +794,87 @@ function AppShell() {
     }
   }, [isAndroidApp]);
 
+  // Pull-to-Refresh (Android): lädt je nach Seite Cevex-Noten, Google Kalender & VpMobil neu!
+  const handlePullRefresh = async () => {
+    const tasks: Promise<unknown>[] = [];
+
+    window.dispatchEvent(
+      new CustomEvent("planer:pull-refresh", {
+        detail: {
+          page: activePageRef.current,
+          register: (p: Promise<unknown>) => {
+            tasks.push(p);
+          },
+        },
+      })
+    );
+
+    tasks.push(runCloudPull(true));
+
+    tasks.push(
+      (async () => {
+        const connected = await isGoogleConnected();
+        if (!connected) return;
+        const res = await pullGoogleCalendarNow(latestDataRef.current.termine);
+        if (!res.ok) return;
+        const hasChanges =
+          res.updatedTermine.length +
+            res.addedTermine.length +
+            res.deletedIds.length >
+            0 ||
+          (res.pulledLiveDays && Object.keys(res.pulledLiveDays).length > 0);
+        if (hasChanges) {
+          suppressNextPushRef.current = true;
+          applyGooglePullResult({
+            updated: res.updatedTermine,
+            added: res.addedTermine,
+            deletedIds: res.deletedIds,
+            eventIds: res.confirmedEventIds,
+            pulledLiveDays: res.pulledLiveDays,
+          });
+        }
+      })()
+    );
+
+    if (activePageRef.current !== "noten") {
+      const s = latestDataRef.current.einstellungen;
+      const sn = s.vp_schulnummer?.trim();
+      const kl = s.vp_klasse?.trim();
+      const pw = s.vp_pass;
+      if (sn && kl && pw) {
+        tasks.push(
+          (async () => {
+            const res = await syncVpMobilReferenceWeek(
+              sn,
+              s.vp_user || "schueler",
+              pw,
+              kl,
+              s.vp_hidden_courses ?? []
+            );
+            if (!res.ok) return;
+            const patch: Partial<typeof s> = {};
+            if (res.knownCourses?.length) patch.vp_known_courses = res.knownCourses;
+            if (res.standardPlan && Object.keys(res.standardPlan).length) {
+              patch.vp_standard_plan = res.standardPlan;
+            }
+            if (res.liveDays && Object.keys(res.liveDays).length) {
+              patch.vp_live_days = {
+                ...(latestDataRef.current.einstellungen.vp_live_days ?? {}),
+                ...res.liveDays,
+              };
+            }
+            if (Object.keys(patch).length > 0) updateSettings(patch);
+          })()
+        );
+      }
+    }
+
+    await Promise.allSettled(tasks);
+    if (activePageRef.current !== "noten") {
+      showToast("Aktualisiert.", "success");
+    }
+  };
+
   return (
     <div className="flex h-full w-full overflow-hidden">
       <Sidebar
@@ -638,33 +903,55 @@ function AppShell() {
           }`}
           style={{ background: "var(--bg-app)" }}
         >
-          {activePage === "dashboard" && (
-            <DashboardPage
-              onNavigate={navigateToPage}
-              onSelectSubject={handleOpenSubject}
-            />
-          )}
+          <PullToRefresh
+            onRefresh={handlePullRefresh}
+            className={
+              activePage === "planer" || activePage === "noten"
+                ? "h-full"
+                : "min-h-full"
+            }
+          >
+            {activePage === "dashboard" && (
+              <DashboardPage
+                onNavigate={navigateToPage}
+                onSelectSubject={handleOpenSubject}
+              />
+            )}
 
-          {activePage === "planer" && <PlanerPage />}
+            {activePage === "planer" && <PlanerPage />}
 
-          {activePage === "noten" && (
-            <NotenPage
-              initialSubject={jumpSubject}
-              onClearInitialSubject={() => setJumpSubject(null)}
-            />
-          )}
+            {activePage === "noten" && (
+              <NotenPage
+                initialSubject={jumpSubject}
+                onClearInitialSubject={() => setJumpSubject(null)}
+              />
+            )}
 
-          {activePage === "storage" && <StoragePage />}
+            {activePage === "storage" && <StoragePage />}
 
-          {activePage === "settings" && <SettingsPage />}
+            {activePage === "settings" && <SettingsPage />}
+          </PullToRefresh>
         </main>
       </div>
 
-      <CancellationBanner
-        notice={activeNotice}
-        onDismiss={handleDismissNotice}
-        onOpenPlan={() => setActivePage("planer")}
-      />
+      {/* Gestapelter Notification-Einschieber oben rechts (kein Überlappen!) */}
+      <div className="safe-top-banner pointer-events-none fixed right-4 z-50 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2.5">
+        {!updateDismissed && (
+          <UpdateBanner
+            update={updateNotice}
+            installing={installingUpdate}
+            progress={updateProgress}
+            statusText={updateStatusText}
+            onInstall={() => void handleInstallBannerUpdate()}
+            onDismiss={() => setUpdateDismissed(true)}
+          />
+        )}
+        <CancellationBanner
+          notice={activeNotice}
+          onDismiss={handleDismissNotice}
+          onOpenPlan={() => setActivePage("planer")}
+        />
+      </div>
 
       <Toast />
     </div>
