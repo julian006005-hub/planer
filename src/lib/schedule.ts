@@ -167,10 +167,11 @@ export function buildDayTimeline(
   dayTermine: Termin[],
   hiddenCourses: string[]
 ): TimelineItem[] {
-  const hidden = new Set(hiddenCourses.map((c) => c.trim().toLowerCase()));
+  // Wichtig: Groß-/Kleinschreibung trennt in der Oberstufe LK (z. B. "MA1") von GK (z. B. "ma1")!
+  const hidden = new Set(hiddenCourses.map((c) => c.trim()));
   const filtered = deduplicateSlotsForDisplay(
     slots.filter((s) => {
-      const f = (s.fach ?? "").trim().toLowerCase();
+      const f = (s.fach ?? "").trim();
       if (f && f !== "---" && hidden.has(f)) return false;
       return isLessonCancelled(s) || !hidden.has(f);
     })
@@ -306,9 +307,9 @@ export function buildDaySlotOptions(
   slots: StandardPlanSlot[],
   hiddenCourses: string[]
 ): DaySlotOption[] {
-  const hidden = new Set(hiddenCourses.map((c) => c.trim().toLowerCase()));
+  const hidden = new Set(hiddenCourses.map((c) => c.trim()));
   const filtered = slots
-    .filter((s) => !hidden.has((s.fach ?? "").trim().toLowerCase()))
+    .filter((s) => !hidden.has((s.fach ?? "").trim()))
     .sort((a, b) => {
       const cmp = a.start.localeCompare(b.start);
       if (cmp !== 0) return cmp;
@@ -452,10 +453,11 @@ export function mergeLiveWithStandardCancellations(
   standardSlots: StandardPlanSlot[],
   hiddenCourses: string[]
 ): StandardPlanSlot[] {
-  const hidden = new Set(hiddenCourses.map((c) => c.trim().toLowerCase()));
+  // Groß-/Kleinschreibung strikt beibehalten ("MA1" LK vs. "ma1" GK)!
+  const hidden = new Set(hiddenCourses.map((c) => c.trim()));
   const filteredStd = standardSlots.filter((s) => {
     const f = (s.fach ?? "").trim();
-    return f !== "" && f !== "---" && !hidden.has(f.toLowerCase());
+    return f !== "" && f !== "---" && !hidden.has(f);
   });
 
   const stdByKey = new Map<string, StandardPlanSlot>();
@@ -479,7 +481,7 @@ export function mergeLiveWithStandardCancellations(
         ? rawFach
         : extractCourseFromInfo(s.info) ?? stdMatch?.fach ?? "";
 
-    if (resolvedFach && hidden.has(resolvedFach.trim().toLowerCase())) {
+    if (resolvedFach && hidden.has(resolvedFach.trim())) {
       continue;
     }
     if (!resolvedFach && !cancelled) {

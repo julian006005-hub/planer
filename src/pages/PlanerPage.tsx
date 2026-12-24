@@ -407,11 +407,12 @@ export function PlanerPage() {
   };
 
   const toggleCourseHidden = (course: string) => {
-    const key = course.trim().toLowerCase();
-    const exists = vp_hidden_courses.some((c) => c.trim().toLowerCase() === key);
+    // Exakt nach Groß-/Kleinschreibung trennen ("MA1" Leistungskurs != "ma1" Grundkurs)
+    const key = course.trim();
+    const exists = vp_hidden_courses.some((c) => c.trim() === key);
     const next = exists
-      ? vp_hidden_courses.filter((c) => c.trim().toLowerCase() !== key)
-      : [...vp_hidden_courses, course.trim()];
+      ? vp_hidden_courses.filter((c) => c.trim() !== key)
+      : [...vp_hidden_courses, key];
     updateSetting("vp_hidden_courses", next);
   };
 
@@ -1415,7 +1416,7 @@ export function PlanerPage() {
                 <div className="flex flex-wrap gap-1.5">
                   {vp_known_courses.map((course) => {
                     const visible = !vp_hidden_courses.some(
-                      (c) => c.trim().toLowerCase() === course.trim().toLowerCase()
+                      (c) => c.trim() === course.trim()
                     );
                     return (
                       <button
