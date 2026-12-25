@@ -58,6 +58,8 @@ interface PlanerContextValue {
   replaceNotes: (entries: NoteEntry[]) => void;
   updateNote: (note: NoteEntry) => void;
   deleteNote: (id: number) => void;
+  addCustomSubject: (name: string) => void;
+  deleteSubject: (fach: string, hideInCevex: boolean) => void;
   resetDemoData: () => void;
   toast: ToastMessage | null;
   showToast: (text: string, tone?: ToastMessage["tone"]) => void;
@@ -358,6 +360,12 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
               payload.subject_targets && typeof payload.subject_targets === "object"
                 ? payload.subject_targets
                 : s.subject_targets,
+            custom_subjects: Array.isArray(payload.custom_subjects)
+              ? payload.custom_subjects
+              : s.custom_subjects,
+            cevex_hidden_subjects: Array.isArray(payload.cevex_hidden_subjects)
+              ? payload.cevex_hidden_subjects
+              : s.cevex_hidden_subjects,
             // Lokale Passwörter & gerätespezifische Werte bleiben strikt unangetastet!
             vp_pass: s.vp_pass,
             cevex_pass: s.cevex_pass,
@@ -410,6 +418,65 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const addCustomSubject = useCallback((name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setData((prev) => {
+      const existing = prev.einstellungen.custom_subjects ?? [];
+      if (existing.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      // Falls das Fach früher einmal bei Cevex ausgeblendet wurde, jetzt wieder freigeben
+      const hidden = (prev.einstellungen.cevex_hidden_subjects ?? []).filter(
+        (h) => h.toLowerCase() !== clean.toLowerCase()
+      );
+      return {
+        ...prev,
+        einstellungen: {
+          ...prev.einstellungen,
+          custom_subjects: [...existing, clean],
+          cevex_hidden_subjects: hidden,
+        },
+      };
+    });
+    setIsPreviewData(false);
+  }, []);
+
+  const deleteSubject = useCallback((fach: string, hideInCevex: boolean) => {
+    const targetLower = fach.trim().toLowerCase();
+    setData((prev) => {
+      const nextNoten = prev.noten.filter(
+        (n) => n.fach.trim().toLowerCase() !== targetLower
+      );
+      const nextCustom = (prev.einstellungen.custom_subjects ?? []).filter(
+        (c) => c.trim().toLowerCase() !== targetLower
+      );
+      const nextTargets = { ...(prev.einstellungen.subject_targets ?? {}) };
+      for (const k of Object.keys(nextTargets)) {
+        if (k.trim().toLowerCase() === targetLower) {
+          delete nextTargets[k];
+        }
+      }
+      const prevHidden = prev.einstellungen.cevex_hidden_subjects ?? [];
+      const nextHidden =
+        hideInCevex && !prevHidden.some((h) => h.trim().toLowerCase() === targetLower)
+          ? [...prevHidden, fach.trim()]
+          : prevHidden;
+
+      return {
+        ...prev,
+        noten: nextNoten,
+        einstellungen: {
+          ...prev.einstellungen,
+          custom_subjects: nextCustom,
+          subject_targets: nextTargets,
+          cevex_hidden_subjects: nextHidden,
+        },
+      };
+    });
+    setIsPreviewData(false);
+  }, []);
+
   const resetDemoData = useCallback(() => {
     setData(createEmptyData());
     setIsPreviewData(false);
@@ -436,6 +503,8 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
       replaceNotes,
       updateNote,
       deleteNote,
+      addCustomSubject,
+      deleteSubject,
       resetDemoData,
       toast,
       showToast,
@@ -459,6 +528,8 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
       replaceNotes,
       updateNote,
       deleteNote,
+      addCustomSubject,
+      deleteSubject,
       resetDemoData,
       toast,
       showToast,

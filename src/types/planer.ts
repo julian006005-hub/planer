@@ -119,6 +119,8 @@ export interface PlanerSettings {
   dashboard_module_order?: DashboardModuleId[];
   dashboard_widgets?: DashboardWidgetConfig[];
   subject_targets?: Record<string, number>;
+  custom_subjects?: string[];
+  cevex_hidden_subjects?: string[];
   cloud_sync_enabled?: boolean;
   saved_connections?: {
     google_email?: string;

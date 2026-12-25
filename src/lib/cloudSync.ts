@@ -27,6 +27,8 @@ export interface CloudSyncPayload {
   dashboard_focus?: DashboardFocusConfig;
   dashboard_widgets?: DashboardWidgetConfig[];
   subject_targets?: Record<string, number>;
+  custom_subjects?: string[];
+  cevex_hidden_subjects?: string[];
   noten: NoteEntry[];
   termine: Termin[];
 }
@@ -100,6 +102,8 @@ export function buildCloudSyncPayload(data: PlanerData): CloudSyncPayload {
     dashboard_focus: s.dashboard_focus ?? { mode: "auto" },
     dashboard_widgets: s.dashboard_widgets ?? [],
     subject_targets: s.subject_targets ?? {},
+    custom_subjects: [...(s.custom_subjects ?? [])].sort(),
+    cevex_hidden_subjects: [...(s.cevex_hidden_subjects ?? [])].sort(),
     noten: data.noten ?? [],
     termine: data.termine ?? [],
   };
@@ -126,6 +130,8 @@ export function normalizeCloudSignature(payload: CloudSyncPayload): string {
     dashboard_focus: payload.dashboard_focus ?? { mode: "auto" },
     dashboard_widgets: payload.dashboard_widgets ?? [],
     subject_targets: payload.subject_targets ?? {},
+    custom_subjects: [...(payload.custom_subjects ?? [])].sort(),
+    cevex_hidden_subjects: [...(payload.cevex_hidden_subjects ?? [])].sort(),
     noten: payload.noten ?? [],
     termine: payload.termine ?? [],
   });
@@ -145,7 +151,9 @@ export function hasAnyMeaningfulData(data: PlanerData): boolean {
     Object.keys(s.vp_standard_plan ?? {}).length > 0 ||
     Object.keys(s.vp_live_days ?? {}).length > 0 ||
     Boolean(s.bundesland) ||
-    Object.keys(s.subject_targets ?? {}).length > 0
+    Object.keys(s.subject_targets ?? {}).length > 0 ||
+    (s.custom_subjects?.length ?? 0) > 0 ||
+    (s.cevex_hidden_subjects?.length ?? 0) > 0
   );
 }
 
