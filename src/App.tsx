@@ -50,6 +50,7 @@ function AppShell() {
   activePageRef.current = activePage;
   const [jumpSubject, setJumpSubject] = useState<string | null>(null);
   const [jumpTerminId, setJumpTerminId] = useState<number | null>(null);
+  const [jumpTerminMode, setJumpTerminMode] = useState<"show" | "edit">("edit");
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
   const [testNotice, setTestNotice] = useState<CancellationSummary | null>(null);
   const [updateNotice, setUpdateNotice] = useState<UpdateCheckResult | null>(null);
@@ -904,6 +905,13 @@ function AppShell() {
   };
 
   const handleOpenTermin = (terminId: number) => {
+    setJumpTerminMode("edit");
+    setJumpTerminId(terminId);
+    navigateToPage("planer");
+  };
+
+  const handleShowTerminInCalendar = (terminId: number) => {
+    setJumpTerminMode("show");
     setJumpTerminId(terminId);
     navigateToPage("planer");
   };
@@ -1045,12 +1053,14 @@ function AppShell() {
                 onNavigate={navigateToPage}
                 onSelectSubject={handleOpenSubject}
                 onSelectTermin={handleOpenTermin}
+                onShowTerminInCalendar={handleShowTerminInCalendar}
               />
             )}
 
             {activePage === "planer" && (
               <PlanerPage
                 initialTerminId={jumpTerminId}
+                initialTerminMode={jumpTerminMode}
                 onClearInitialTermin={() => setJumpTerminId(null)}
               />
             )}

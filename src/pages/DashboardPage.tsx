@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CleanSelect } from "../components/CleanSelect";
 import { registerBackHandler } from "../lib/backStack";
 import {
@@ -51,6 +52,7 @@ interface DashboardPageProps {
   onNavigate: (page: PageId) => void;
   onSelectSubject?: (fach: string) => void;
   onSelectTermin?: (terminId: number) => void;
+  onShowTerminInCalendar?: (terminId: number) => void;
 }
 
 const WIDGET_LABELS: Record<DashboardModuleId, string> = {
@@ -144,6 +146,7 @@ export function DashboardPage({
   onNavigate,
   onSelectSubject,
   onSelectTermin,
+  onShowTerminInCalendar,
 }: DashboardPageProps) {
   const { data, isPreviewData, updateSetting, showToast } = usePlaner();
   const {
@@ -710,32 +713,38 @@ export function DashboardPage({
         const avgVal = metrics.overallAverage;
         const pct = avgVal !== null ? Math.max(0, Math.min(100, (avgVal / 15) * 100)) : 0;
         const limitPct = Math.max(0, Math.min(100, (warn_notenpunkte / 15) * 100));
+        const ringR = 31;
+        const ringC = 2 * Math.PI * ringR;
+        const ringOffset = ringC * (1 - pct / 100);
+        const limitAngleRad = ((limitPct / 100) * 360 - 90) * (Math.PI / 180);
+        const limitX = 38 + ringR * Math.cos(limitAngleRad);
+        const limitY = 38 + ringR * Math.sin(limitAngleRad);
         return (
           <div className="flex flex-1 flex-col overflow-hidden rounded-xl">
             <div className="planer-accent-strip" />
             <div className="flex flex-1 flex-col justify-between p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className="text-[11px] font-medium tracking-[0.04em] uppercase"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Gesamtschnitt
-              </span>
-              {overallNote !== null && (
+              {/* Klassisches Balken-Layout (wenn Ring AUS) */}
+              <div className="planer-avg-classic-value flex items-center justify-between gap-2">
                 <span
-                  className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
-                  style={{
-                    background: "var(--accent-soft)",
-                    color: "var(--accent)",
-                  }}
+                  className="text-[11px] font-medium tracking-[0.04em] uppercase"
+                  style={{ color: "var(--text-muted)" }}
                 >
-                  Note {overallNote.toFixed(1).replace(".", ",")}
+                  Gesamtschnitt
                 </span>
-              )}
-            </div>
+                {overallNote !== null && (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
+                    style={{
+                      background: "var(--accent-soft)",
+                      color: "var(--accent)",
+                    }}
+                  >
+                    Note {overallNote.toFixed(1).replace(".", ",")}
+                  </span>
+                )}
+              </div>
 
-            <div className="mt-2.5 flex items-center justify-between gap-3">
-              <div className="flex items-baseline gap-1.5">
+              <div className="planer-avg-classic-value mt-2.5 flex items-baseline gap-1.5">
                 <span
                   className="text-[18px] font-medium leading-none"
                   style={{ color: "var(--text-muted)" }}
@@ -743,7 +752,7 @@ export function DashboardPage({
                   Ø
                 </span>
                 <span className="planer-avg-num text-[32px] font-semibold tracking-[-0.035em] leading-none tabular-nums">
-                  {avgVal !== null ? avgVal.toFixed(1) : "--"}
+                  {avgVal !== null ? avgVal.toFixed(1).replace(".", ",") : "--"}
                 </span>
                 <span
                   className="text-[12.5px] font-medium tabular-nums"
@@ -754,39 +763,116 @@ export function DashboardPage({
               </div>
 
               <div
-                className="planer-avg-ring h-12 w-12"
-                aria-hidden="true"
-                style={{
-                  background: `conic-gradient(var(--accent) 0% ${pct}%, var(--slider-track) ${pct}% 100%)`,
-                }}
+                className="planer-avg-classic-bar relative mt-3 h-[5px] w-full overflow-hidden rounded-full"
+                style={{ background: "var(--bg-subtle)" }}
               >
                 <div
-                  className="flex h-full w-full items-center justify-center rounded-full text-[11px] font-semibold tabular-nums"
-                  style={{ background: "var(--bg-surface)" }}
-                >
-                  {avgVal !== null ? avgVal.toFixed(1) : "—"}
+                  className="planer-bar h-full rounded-full transition-[width] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{ width: `${pct}%`, background: "var(--accent)" }}
+                />
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-0 top-0 w-[1.5px]"
+                  style={{
+                    left: `${limitPct}%`,
+                    background: "var(--warn)",
+                    opacity: 0.65,
+                  }}
+                />
+              </div>
+
+              {/* Edles Ring-Layout (wenn Ring AN — kein doppeltes 11,4 mehr!) */}
+              <div className="planer-avg-ring-label flex flex-1 items-center justify-between gap-4">
+                <div className="min-w-0 space-y-1.5">
+                  <span
+                    className="block text-[11px] font-medium tracking-[0.04em] uppercase"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    Gesamtschnitt
+                  </span>
+                  {overallNote !== null ? (
+                    <div className="planer-avg-num text-[24px] font-semibold tracking-[-0.03em] leading-none tabular-nums">
+                      Note {overallNote.toFixed(1).replace(".", ",")}
+                    </div>
+                  ) : (
+                    <div
+                      className="text-[16px] font-medium"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      Noch keine Noten
+                    </div>
+                  )}
+                  <div
+                    className="flex items-center gap-1.5 text-[11.5px] tabular-nums"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <span
+                      className="inline-block h-1.5 w-1.5 rounded-full"
+                      style={{ background: "var(--warn)" }}
+                    />
+                    <span>Limit: {warn_notenpunkte.toFixed(1).replace(".", ",")} Pkt</span>
+                  </div>
+                </div>
+
+                <div className="planer-avg-ring-wrap relative h-[76px] w-[76px] shrink-0">
+                  <svg
+                    viewBox="0 0 76 76"
+                    className="h-full w-full"
+                    aria-label={
+                      avgVal !== null
+                        ? `Gesamtschnitt ${avgVal.toFixed(1)} von 15 Punkten`
+                        : "Kein Gesamtschnitt"
+                    }
+                  >
+                    <defs>
+                      <linearGradient id="planerAvgRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor="var(--accent)" />
+                        <stop offset="100%" stopColor="var(--highlight)" />
+                      </linearGradient>
+                    </defs>
+                    <circle
+                      cx="38"
+                      cy="38"
+                      r={ringR}
+                      fill="none"
+                      stroke="var(--slider-track)"
+                      strokeWidth="6.5"
+                    />
+                    <circle
+                      cx="38"
+                      cy="38"
+                      r={ringR}
+                      fill="none"
+                      stroke="url(#planerAvgRingGrad)"
+                      strokeWidth="6.5"
+                      strokeLinecap="round"
+                      strokeDasharray={ringC}
+                      strokeDashoffset={ringOffset}
+                      transform="rotate(-90 38 38)"
+                      className="planer-avg-ring-svg"
+                    />
+                    <circle
+                      cx={limitX}
+                      cy={limitY}
+                      r="2.4"
+                      fill="var(--warn)"
+                      stroke="var(--bg-surface)"
+                      strokeWidth="1.2"
+                    />
+                  </svg>
+                  <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="planer-avg-num text-[17px] font-bold leading-none tracking-[-0.03em] tabular-nums">
+                      {avgVal !== null ? avgVal.toFixed(1).replace(".", ",") : "—"}
+                    </span>
+                    <span
+                      className="mt-0.5 text-[9.5px] font-medium leading-none tabular-nums"
+                      style={{ color: "var(--text-muted)" }}
+                    >
+                      / 15
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-
-            <div
-              className="relative mt-3 h-[5px] w-full overflow-hidden rounded-full"
-              style={{ background: "var(--bg-subtle)" }}
-            >
-              <div
-                className="planer-bar h-full rounded-full transition-[width] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)]"
-                style={{ width: `${pct}%`, background: "var(--accent)" }}
-              />
-              <span
-                aria-hidden="true"
-                className="absolute bottom-0 top-0 w-[1.5px]"
-                style={{
-                  left: `${limitPct}%`,
-                  background: "var(--warn)",
-                  opacity: 0.65,
-                }}
-              />
-            </div>
             </div>
           </div>
         );
@@ -1758,13 +1844,15 @@ export function DashboardPage({
           )}
         </div>
       )}
-      {/* Entwurf A: Ruhige Nur-Lesen-Detail-Karte (Modal mittig) für Fokus-Termin */}
-      {infoTermin && (
-        <div
-          className="animate-fade-in fixed inset-0 z-[80] flex items-center justify-center p-4"
-          style={{ background: "rgba(0, 0, 0, 0.45)", backdropFilter: "blur(3px)" }}
-          onClick={() => setInfoTerminId(null)}
-        >
+      {/* Entwurf A: Ruhige Nur-Lesen-Detail-Karte — per Portal IMMER exakt viewport-zentriert! */}
+      {infoTermin &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="animate-fade-in fixed inset-0 z-[120] flex items-center justify-center p-4"
+            style={{ background: "rgba(0, 0, 0, 0.48)", backdropFilter: "blur(3px)" }}
+            onClick={() => setInfoTerminId(null)}
+          >
           <div
             role="dialog"
             aria-modal="true"
@@ -1918,8 +2006,13 @@ export function DashboardPage({
                 <button
                   type="button"
                   onClick={() => {
+                    const id = infoTermin.id;
                     setInfoTerminId(null);
-                    onNavigate("planer");
+                    if (onShowTerminInCalendar) {
+                      onShowTerminInCalendar(id);
+                    } else {
+                      onNavigate("planer");
+                    }
                   }}
                   className="inline-flex items-center gap-1 text-[12px] font-medium transition-opacity hover:opacity-80"
                   style={{ color: "var(--accent)" }}
@@ -1960,8 +2053,9 @@ export function DashboardPage({
               </div>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
 
       {/* Schwebende Vorschau beim Ziehen eines Dashboard-Moduls */}
       {ghostDrag && (

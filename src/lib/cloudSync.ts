@@ -1,12 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./persistence";
 import type {
+  CloudProvider,
   DashboardFocusConfig,
   DashboardWidgetConfig,
   HolidayEntry,
   NoteEntry,
   PlanerData,
   StandardPlanSlot,
+  StorageViewMode,
   Termin,
   ThemeMode,
 } from "../types/planer";
@@ -16,6 +18,16 @@ export interface CloudSyncPayload {
   vp_known_courses: string[];
   vp_standard_plan: Record<string, StandardPlanSlot[]>;
   vp_live_days: Record<string, StandardPlanSlot[]>;
+  vp_schulnummer?: string;
+  vp_user?: string;
+  vp_klasse?: string;
+  cevex_url?: string;
+  cevex_user?: string;
+  cevex_auto_sync?: boolean;
+  cevex_sync_time?: string;
+  cevex_sync_on_open?: boolean;
+  active_cloud?: CloudProvider;
+  storage_view_mode?: StorageViewMode;
   bundesland?: string;
   cached_holidays?: HolidayEntry[];
   theme_mode: ThemeMode;
@@ -100,6 +112,16 @@ export function buildCloudSyncPayload(data: PlanerData): CloudSyncPayload {
     vp_known_courses: [...(s.vp_known_courses ?? [])].sort(),
     vp_standard_plan: s.vp_standard_plan ?? {},
     vp_live_days: s.vp_live_days ?? {},
+    vp_schulnummer: s.vp_schulnummer ?? "",
+    vp_user: s.vp_user ?? "",
+    vp_klasse: s.vp_klasse ?? "",
+    cevex_url: s.cevex_url ?? "",
+    cevex_user: s.cevex_user ?? "",
+    cevex_auto_sync: Boolean(s.cevex_auto_sync),
+    cevex_sync_time: s.cevex_sync_time ?? "19:00",
+    cevex_sync_on_open: s.cevex_sync_on_open ?? true,
+    active_cloud: s.active_cloud ?? "Google Drive",
+    storage_view_mode: s.storage_view_mode ?? "split",
     bundesland: s.bundesland ?? "",
     cached_holidays: s.cached_holidays ?? [],
     theme_mode: s.theme_mode,
@@ -137,6 +159,16 @@ export function normalizeCloudSignature(payload: CloudSyncPayload): string {
     vp_known_courses: [...(payload.vp_known_courses ?? [])].sort(),
     vp_standard_plan: payload.vp_standard_plan ?? {},
     vp_live_days: payload.vp_live_days ?? {},
+    vp_schulnummer: payload.vp_schulnummer ?? "",
+    vp_user: payload.vp_user ?? "",
+    vp_klasse: payload.vp_klasse ?? "",
+    cevex_url: payload.cevex_url ?? "",
+    cevex_user: payload.cevex_user ?? "",
+    cevex_auto_sync: Boolean(payload.cevex_auto_sync),
+    cevex_sync_time: payload.cevex_sync_time ?? "19:00",
+    cevex_sync_on_open: payload.cevex_sync_on_open ?? true,
+    active_cloud: payload.active_cloud ?? "Google Drive",
+    storage_view_mode: payload.storage_view_mode ?? "split",
     bundesland: payload.bundesland ?? "",
     cached_holidays: payload.cached_holidays ?? [],
     theme_mode: payload.theme_mode,

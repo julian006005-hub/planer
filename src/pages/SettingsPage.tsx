@@ -916,18 +916,31 @@ export function SettingsPage() {
                 background: "var(--bg-app)",
               }}
             >
-              <div
-                className="planer-avg-ring h-9 w-9"
-                style={{
-                  background: "conic-gradient(var(--accent) 0% 76%, var(--slider-track) 76% 100%)",
-                }}
-              >
-                <div
-                  className="flex h-full w-full items-center justify-center rounded-full text-[9.5px] font-bold tabular-nums"
-                  style={{ background: "var(--bg-app)" }}
-                >
+              <div className="planer-avg-ring-wrap relative h-10 w-10 shrink-0">
+                <svg viewBox="0 0 40 40" className="h-full w-full" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="previewAvgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="var(--accent)" />
+                      <stop offset="100%" stopColor="var(--highlight)" />
+                    </linearGradient>
+                  </defs>
+                  <circle cx="20" cy="20" r="15.5" fill="none" stroke="var(--slider-track)" strokeWidth="4" />
+                  <circle
+                    cx="20"
+                    cy="20"
+                    r="15.5"
+                    fill="none"
+                    stroke="url(#previewAvgGrad)"
+                    strokeWidth="4"
+                    strokeLinecap="round"
+                    strokeDasharray="97.39"
+                    strokeDashoffset="23.37"
+                    transform="rotate(-90 20 20)"
+                  />
+                </svg>
+                <span className="planer-avg-num pointer-events-none absolute inset-0 flex items-center justify-center text-[9.5px] font-bold tabular-nums">
                   11,4
-                </div>
+                </span>
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">

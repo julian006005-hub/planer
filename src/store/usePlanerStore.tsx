@@ -353,6 +353,31 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
                 : s.vp_known_courses,
             vp_standard_plan: nextStd,
             vp_live_days: nextLive,
+            vp_schulnummer:
+              payload.vp_schulnummer !== undefined && payload.vp_schulnummer !== ""
+                ? payload.vp_schulnummer
+                : s.vp_schulnummer,
+            vp_user:
+              payload.vp_user !== undefined && payload.vp_user !== ""
+                ? payload.vp_user
+                : s.vp_user,
+            vp_klasse:
+              payload.vp_klasse !== undefined && payload.vp_klasse !== ""
+                ? payload.vp_klasse
+                : s.vp_klasse,
+            cevex_url:
+              payload.cevex_url !== undefined && payload.cevex_url !== ""
+                ? payload.cevex_url
+                : s.cevex_url,
+            cevex_user:
+              payload.cevex_user !== undefined && payload.cevex_user !== ""
+                ? payload.cevex_user
+                : s.cevex_user,
+            cevex_auto_sync: payload.cevex_auto_sync ?? s.cevex_auto_sync,
+            cevex_sync_time: payload.cevex_sync_time ?? s.cevex_sync_time,
+            cevex_sync_on_open: payload.cevex_sync_on_open ?? s.cevex_sync_on_open,
+            active_cloud: payload.active_cloud ?? s.active_cloud,
+            storage_view_mode: payload.storage_view_mode ?? s.storage_view_mode,
             bundesland:
               payload.bundesland !== undefined && payload.bundesland !== ""
                 ? payload.bundesland
@@ -397,7 +422,6 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
             // Lokale Passwörter & gerätespezifische Werte bleiben strikt unangetastet!
             vp_pass: s.vp_pass,
             cevex_pass: s.cevex_pass,
-            active_cloud: s.active_cloud,
             cloud_folder_stacks: s.cloud_folder_stacks,
             last_cevex_sync_date: s.last_cevex_sync_date,
             last_vp_sync_date: s.last_vp_sync_date,

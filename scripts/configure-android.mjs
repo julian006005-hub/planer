@@ -40,6 +40,36 @@ if (fs.existsSync(iconsSrcDir)) {
   console.warn("[configure-android] Warning: src-tauri/icons/android not found!");
 }
 
+// 1b. Add real `planer.` notification icons (monochrome white `p.` smallIcon + colored largeIcon)
+const drawableDir = path.join(resDir, "drawable");
+fs.mkdirSync(drawableDir, { recursive: true });
+fs.writeFileSync(
+  path.join(drawableDir, "ic_stat_planer.xml"),
+  `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Cleanes monochromes "p." fuer Android Statusleiste & Notifications -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5.5,5.5H8.3V7.2C9.0,6.1 10.2,5.3 11.9,5.3C14.7,5.3 16.7,7.6 16.7,10.9C16.7,14.2 14.7,16.5 11.9,16.5C10.3,16.5 9.1,15.8 8.4,14.7V20.5H5.5V5.5ZM11.1,7.8C9.4,7.8 8.3,9.1 8.3,10.9C8.3,12.7 9.4,14.0 11.1,14.0C12.8,14.0 13.8,12.7 13.8,10.9C13.8,9.1 12.8,7.8 11.1,7.8Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M18.6,13.1C19.65,13.1 20.5,13.95 20.5,15.0C20.5,16.05 19.65,16.9 18.6,16.9C17.55,16.9 16.7,16.05 16.7,15.0C16.7,13.95 17.55,13.1 18.6,13.1Z" />
+</vector>
+`,
+  "utf8"
+);
+const largeIconSrc = path.join(root, "src-tauri", "icons", "128x128.png");
+if (fs.existsSync(largeIconSrc)) {
+  fs.copyFileSync(largeIconSrc, path.join(drawableDir, "ic_planer_large.png"));
+  console.log("[configure-android] Wrote res/drawable/ic_stat_planer.xml + ic_planer_large.png");
+} else {
+  console.warn("[configure-android] Warning: src-tauri/icons/128x128.png not found for largeIcon");
+}
+
 // 2. Write FileProvider paths XML for internal cache APK updates
 const xmlDir = path.join(resDir, "xml");
 fs.mkdirSync(xmlDir, { recursive: true });
