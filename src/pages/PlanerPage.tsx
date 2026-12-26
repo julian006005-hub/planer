@@ -94,6 +94,7 @@ export function PlanerPage() {
     vp_user,
     vp_pass,
     vp_klasse,
+    custom_subjects,
     cached_holidays,
   } = data.einstellungen;
   const [vpSyncing, setVpSyncing] = useState(false);
@@ -147,13 +148,79 @@ export function PlanerPage() {
   const [formGoogle, setFormGoogle] = useState(true);
   const [formNotiz, setFormNotiz] = useState("");
 
+  // Fach-Auswahl im Termin-Drawer: berücksichtigt den Kurs-Filter (case-sensitive: MA1 != ma1!),
+  // zeigt lesbare Fachnamen ("ge1" -> "Geschichte") und vermeidet Dubletten ("Mathe" / "Mathematik").
   const allSubjects = useMemo(() => {
-    const s = new Set<string>(["Allgemein", "Pause", "Freistunde"]);
-    for (const n of data.noten) if (n.fach) s.add(n.fach);
-    for (const c of vp_known_courses) if (c) s.add(c);
-    for (const t of data.termine) if (t.fach) s.add(t.fach);
-    return Array.from(s).sort((a, b) => a.localeCompare(b, "de"));
-  }, [data.noten, vp_known_courses, data.termine]);
+    const hidden = new Set(vp_hidden_courses.map((c) => c.trim()));
+    const result: string[] = [];
+    const seenLower = new Set<string>();
+
+    const addUnique = (raw: string) => {
+      const clean = raw.trim();
+      if (!clean || clean === "---") return;
+      const nice =
+        clean === "Allgemein" || clean === "Pause" || clean === "Freistunde"
+          ? clean
+          : formatCourseDisplay(clean).name;
+      if (!nice || nice === "---") return;
+      const lower = nice.toLowerCase();
+      if (seenLower.has(lower)) return;
+      // "Mathematik" und "Mathe" nicht doppelt aufführen
+      if (
+        (lower === "mathematik" && seenLower.has("mathe")) ||
+        (lower === "mathe" && seenLower.has("mathematik"))
+      ) {
+        return;
+      }
+      seenLower.add(lower);
+      result.push(nice);
+    };
+
+    // 1. Sichtbare (nicht ausgeblendete) Kurse aus dem Stundenplan / VpMobil
+    for (const c of vp_known_courses) {
+      const clean = c.trim();
+      if (!clean || clean === "---" || hidden.has(clean)) continue;
+      addUnique(clean);
+    }
+    for (const slots of Object.values(vp_standard_plan ?? {})) {
+      for (const sl of slots) {
+        const clean = (sl.fach ?? "").trim();
+        if (!clean || clean === "---" || hidden.has(clean)) continue;
+        addUnique(clean);
+      }
+    }
+
+    // 2. Eigene manuelle Fächer (aus Noten & Cevex)
+    for (const c of custom_subjects ?? []) {
+      addUnique(c);
+    }
+
+    // 3. Fächer aus Cevex-Noten (nur wenn nicht per Kurs-Filter ausgeblendet)
+    for (const n of data.noten) {
+      const clean = n.fach.trim();
+      if (!clean || hidden.has(clean)) continue;
+      addUnique(clean);
+    }
+
+    // 4. Beim Bearbeiten eines bestehenden Termins dessen Fach immer beibehalten
+    if (editingId !== null && formFach && formFach.trim()) {
+      addUnique(formFach);
+    }
+
+    // 5. Allgemeine Einträge ans Ende bzw. alphabetisch sauber sortieren
+    const sorted = result
+      .filter((x) => x !== "Allgemein" && x !== "Pause" && x !== "Freistunde")
+      .sort((a, b) => a.localeCompare(b, "de"));
+    return ["Allgemein", ...sorted, "Pause", "Freistunde"];
+  }, [
+    vp_known_courses,
+    vp_hidden_courses,
+    vp_standard_plan,
+    custom_subjects,
+    data.noten,
+    editingId,
+    formFach,
+  ]);
 
   const monthCells = useMemo(
     () => buildMonthGrid(viewYear, viewMonth),
@@ -356,7 +423,12 @@ export function PlanerPage() {
     setFormSlotId(isCustomTime ? "custom_time" : (matched?.id ?? "allday"));
     setFormCustomStart(t.start || "09:00");
     setFormCustomEnd(t.ende || "10:00");
-    setFormFach(t.fach || "Allgemein");
+    const rawEditFach = (t.fach || "Allgemein").trim();
+    const displayEditFach =
+      rawEditFach === "Allgemein" || rawEditFach === "Pause" || rawEditFach === "Freistunde"
+        ? rawEditFach
+        : formatCourseDisplay(rawEditFach).name || rawEditFach;
+    setFormFach(displayEditFach);
     setFormReminder(t.erinnerung ?? "none");
     setFormWichtig(t.wichtig);
     setFormGoogle(t.google_id === "Google Sync");
@@ -2328,7 +2400,40 @@ export function PlanerPage() {
                   <CleanSelect
                     value={formFach}
                     options={allSubjects.map((s) => ({ value: s, label: s }))}
-                    onChange={setFormFach}
+                    onChange={(selectedFach) => {
+                      setFormFach(selectedFach);
+                      // Automatisch die passende Stunde dieses Faches am gewählten Tag vorschlagen
+                      // (kann anschließend jederzeit wieder manuell geändert werden).
+                      if (formEndDatum && formEndDatum > formDatum) return;
+                      const targetLower = selectedFach.trim().toLowerCase();
+                      if (!targetLower || targetLower === "allgemein") return;
+
+                      const matchesSubject = (slotFach: string) => {
+                        const sLower = slotFach.trim().toLowerCase();
+                        if (sLower === targetLower) return true;
+                        if (
+                          (targetLower === "mathe" && sLower === "mathematik") ||
+                          (targetLower === "mathematik" && sLower === "mathe")
+                        ) {
+                          return true;
+                        }
+                        return false;
+                      };
+
+                      const preferRange = IMPORTANT_TYPES.has(formTyp.toLowerCase());
+                      const rangeMatch = drawerSlots.find(
+                        (o) => o.kind === "range" && matchesSubject(o.fach)
+                      );
+                      const lessonMatch = drawerSlots.find(
+                        (o) => (o.kind === "lesson" || o.kind === "break") && matchesSubject(o.fach)
+                      );
+                      const suggested = preferRange
+                        ? rangeMatch ?? lessonMatch
+                        : lessonMatch ?? rangeMatch;
+                      if (suggested) {
+                        setFormSlotId(suggested.id);
+                      }
+                    }}
                   />
                 </div>
                 <div>

@@ -1142,6 +1142,21 @@ async fn list_events_in_range(
 /// - Alt-Events (`schulplaner_auto` ohne `syncKey`) werden nach Möglichkeit per Startzeit / `terminId`
 ///   direkt in-place per PATCH migriert statt gelöscht + neu erstellt (halbiert API-Schreibzugriffe!).
 /// - Doppelte `syncKey` oder doppelte Startzeiten im Schulkalender -> sofortiges DELETE der Duplikate!
+fn desired_is_all_day(body: &serde_json::Value) -> bool {
+    body["start"]["date"].is_string()
+}
+
+fn norm_hhmm(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let (h_s, m_s) = trimmed.split_once(':')?;
+    let h: u32 = h_s.parse().ok()?;
+    let m: u32 = m_s.get(..2).unwrap_or(m_s).parse().ok()?;
+    if h > 23 || m > 59 {
+        return None;
+    }
+    Some(format!("{h:02}:{m:02}"))
+}
+
 fn plan_calendar_diff(
     existing: &[ExistingEvent],
     desired: &[DesiredEvent],
@@ -1201,21 +1216,37 @@ fn plan_calendar_diff(
 
     for d in desired {
         used_keys.insert(d.sync_key.clone());
+        let d_all_day = desired_is_all_day(&d.body);
         if let Some(ex) = by_key.get(&d.sync_key) {
-            if ex.sync_hash == d.sync_hash && !ex.sync_hash.is_empty() {
+            if ex.is_all_day != d_all_day {
+                // Google Calendar verbietet PATCH-Wechsel zwischen ganztägig (date) und Uhrzeit (dateTime)
+                // -> sauber DELETE + POST statt HTTP 400 "Invalid start time."!
+                to_delete.push(ex.id.clone());
+                to_create.push((d.sync_key.clone(), d.termin_id, d.body.clone()));
+            } else if ex.sync_hash == d.sync_hash && !ex.sync_hash.is_empty() {
                 unchanged.push((d.sync_key.clone(), d.termin_id, ex.id.clone()));
             } else {
                 to_update.push((d.sync_key.clone(), d.termin_id, ex.id.clone(), d.body.clone()));
             }
         } else if let Some(tid) = d.termin_id {
             if let Some(leg) = legacy_by_termin.remove(&tid) {
-                to_update.push((d.sync_key.clone(), d.termin_id, leg.id, d.body.clone()));
+                if leg.is_all_day != d_all_day {
+                    to_delete.push(leg.id);
+                    to_create.push((d.sync_key.clone(), d.termin_id, d.body.clone()));
+                } else {
+                    to_update.push((d.sync_key.clone(), d.termin_id, leg.id, d.body.clone()));
+                }
             } else {
                 to_create.push((d.sync_key.clone(), d.termin_id, d.body.clone()));
             }
         } else if dedupe_by_start && !d.start_key.is_empty() {
             if let Some(leg) = legacy_by_start.remove(&d.start_key) {
-                to_update.push((d.sync_key.clone(), d.termin_id, leg.id, d.body.clone()));
+                if leg.is_all_day != d_all_day {
+                    to_delete.push(leg.id);
+                    to_create.push((d.sync_key.clone(), d.termin_id, d.body.clone()));
+                } else {
+                    to_update.push((d.sync_key.clone(), d.termin_id, leg.id, d.body.clone()));
+                }
             } else {
                 to_create.push((d.sync_key.clone(), d.termin_id, d.body.clone()));
             }
@@ -2129,10 +2160,15 @@ pub async fn sync_calendar_categories(
         }
 
         let is_exam = is_exam_type(&t.typ);
-        let summary = if t.fach.is_empty() || t.fach == "Allgemein" || t.fach == "Pause" || t.fach == "Freistunde" {
+        let nice_termin_fach = format_course_nice(&t.fach);
+        let summary = if nice_termin_fach.is_empty()
+            || nice_termin_fach == "Allgemein"
+            || nice_termin_fach == "Pause"
+            || nice_termin_fach == "Freistunde"
+        {
             format!("[{}] {}", t.typ, t.titel)
         } else {
-            format!("[{}] {}: {}", t.typ, t.fach, t.titel)
+            format!("[{}] {}: {}", t.typ, nice_termin_fach, t.titel)
         };
         let location = if t.raum.is_empty() {
             String::new()
@@ -2148,6 +2184,11 @@ pub async fn sync_calendar_categories(
             desc.push_str(&format!("Stunde: {}", t.stunde));
         }
 
+        let valid_timed = match (norm_hhmm(&t.start), norm_hhmm(&t.ende)) {
+            (Some(s_t), Some(e_t)) if e_t > s_t => Some((s_t, e_t)),
+            _ => None,
+        };
+
         let (start_json, end_json, start_key, end_key) = if let Some(ref end_s) = t.end_datum {
             if let Ok(end_d) = NaiveDate::parse_from_str(end_s.trim(), "%Y-%m-%d") {
                 if end_d > d {
@@ -2158,12 +2199,12 @@ pub async fn sync_calendar_categories(
                         t.datum.clone(),
                         exclusive_end,
                     )
-                } else if !t.start.is_empty() && !t.ende.is_empty() {
+                } else if let Some((s_t, e_t)) = valid_timed.clone() {
                     (
-                        serde_json::json!({ "dateTime": format!("{}T{}:00", t.datum, t.start), "timeZone": "Europe/Berlin" }),
-                        serde_json::json!({ "dateTime": format!("{}T{}:00", t.datum, t.ende), "timeZone": "Europe/Berlin" }),
-                        format!("{}T{}", t.datum, t.start),
-                        format!("{}T{}", t.datum, t.ende),
+                        serde_json::json!({ "dateTime": format!("{}T{s_t}:00", t.datum), "timeZone": "Europe/Berlin" }),
+                        serde_json::json!({ "dateTime": format!("{}T{e_t}:00", t.datum), "timeZone": "Europe/Berlin" }),
+                        format!("{}T{s_t}", t.datum),
+                        format!("{}T{e_t}", t.datum),
                     )
                 } else {
                     let exclusive_end = (d + Duration::days(1)).format("%Y-%m-%d").to_string();
@@ -2183,12 +2224,12 @@ pub async fn sync_calendar_categories(
                     exclusive_end,
                 )
             }
-        } else if !t.start.is_empty() && !t.ende.is_empty() {
+        } else if let Some((s_t, e_t)) = valid_timed {
             (
-                serde_json::json!({ "dateTime": format!("{}T{}:00", t.datum, t.start), "timeZone": "Europe/Berlin" }),
-                serde_json::json!({ "dateTime": format!("{}T{}:00", t.datum, t.ende), "timeZone": "Europe/Berlin" }),
-                format!("{}T{}", t.datum, t.start),
-                format!("{}T{}", t.datum, t.ende),
+                serde_json::json!({ "dateTime": format!("{}T{s_t}:00", t.datum), "timeZone": "Europe/Berlin" }),
+                serde_json::json!({ "dateTime": format!("{}T{e_t}:00", t.datum), "timeZone": "Europe/Berlin" }),
+                format!("{}T{s_t}", t.datum),
+                format!("{}T{e_t}", t.datum),
             )
         } else {
             let exclusive_end = (d + Duration::days(1)).format("%Y-%m-%d").to_string();
@@ -2863,5 +2904,40 @@ mod tests {
             ..normal
         };
         assert!(parse_school_event_to_slot(&brk).is_none());
+    }
+
+    #[test]
+    fn diff_replaces_instead_of_patching_on_all_day_to_timed_switch() {
+        let existing = vec![ExistingEvent {
+            id: "ev_all_day".into(),
+            summary: "[Klausur] Geschichte: Weimar".into(),
+            description: "".into(),
+            location: "".into(),
+            start_key: "2027-01-12".into(),
+            end_key: "2027-01-13".into(),
+            is_all_day: true,
+            color_id: "3".into(),
+            source: "schulplaner_auto".into(),
+            sync_key: "termin:42".into(),
+            sync_hash: "oldhash".into(),
+            termin_id: Some(42),
+            reminder_minutes: None,
+        }];
+        let desired = vec![DesiredEvent {
+            sync_key: "termin:42".into(),
+            sync_hash: "newhash".into(),
+            termin_id: Some(42),
+            start_key: "2027-01-12T10:50".into(),
+            body: serde_json::json!({
+                "summary": "[Klausur] Geschichte: Weimar",
+                "start": { "dateTime": "2027-01-12T10:50:00", "timeZone": "Europe/Berlin" },
+                "end": { "dateTime": "2027-01-12T11:35:00", "timeZone": "Europe/Berlin" }
+            }),
+        }];
+
+        let plan = plan_calendar_diff(&existing, &desired, false);
+        assert!(plan.to_update.is_empty(), "Darf nicht PATCH zwischen date und dateTime nutzen!");
+        assert_eq!(plan.to_delete, vec!["ev_all_day"]);
+        assert_eq!(plan.to_create.len(), 1);
     }
 }
