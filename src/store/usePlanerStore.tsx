@@ -133,11 +133,19 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
     root.style.setProperty("--accent", data.einstellungen.accent_color);
     root.style.setProperty("--highlight", data.einstellungen.highlight_color);
     root.style.setProperty("--warn", data.einstellungen.warn_color);
+    root.dataset.barStyle = data.einstellungen.bar_style ?? "solid";
+    root.dataset.barAnim = data.einstellungen.bar_animation ? "on" : "off";
+    root.dataset.glow = data.einstellungen.accent_glow ? "on" : "off";
+    root.dataset.accentStrip = data.einstellungen.card_accent_strip ? "on" : "off";
   }, [
     resolvedTheme,
     data.einstellungen.accent_color,
     data.einstellungen.highlight_color,
     data.einstellungen.warn_color,
+    data.einstellungen.bar_style,
+    data.einstellungen.bar_animation,
+    data.einstellungen.accent_glow,
+    data.einstellungen.card_accent_strip,
   ]);
 
   useEffect(() => {
@@ -366,6 +374,14 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
             cevex_hidden_subjects: Array.isArray(payload.cevex_hidden_subjects)
               ? payload.cevex_hidden_subjects
               : s.cevex_hidden_subjects,
+            google_colors:
+              payload.google_colors && typeof payload.google_colors === "object"
+                ? payload.google_colors
+                : s.google_colors,
+            bar_style: payload.bar_style ?? s.bar_style,
+            bar_animation: payload.bar_animation ?? s.bar_animation,
+            accent_glow: payload.accent_glow ?? s.accent_glow,
+            card_accent_strip: payload.card_accent_strip ?? s.card_accent_strip,
             // Lokale Passwörter & gerätespezifische Werte bleiben strikt unangetastet!
             vp_pass: s.vp_pass,
             cevex_pass: s.cevex_pass,

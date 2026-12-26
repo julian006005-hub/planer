@@ -171,6 +171,7 @@ async fn google_sync_calendar(
     holidays: Vec<holidays::HolidayEntry>,
     termine: Vec<google::CalendarTermin>,
     only_dates: Option<Vec<String>>,
+    google_colors: Option<std::collections::HashMap<String, String>>,
 ) -> Result<google::CalendarSyncResult, String> {
     google::sync_calendar_categories(
         &app,
@@ -180,6 +181,7 @@ async fn google_sync_calendar(
         holidays,
         termine,
         only_dates,
+        google_colors.unwrap_or_default(),
     )
     .await
 }

@@ -49,6 +49,7 @@ function AppShell() {
   const activePageRef = useRef<PageId>("dashboard");
   activePageRef.current = activePage;
   const [jumpSubject, setJumpSubject] = useState<string | null>(null);
+  const [jumpTerminId, setJumpTerminId] = useState<number | null>(null);
   const [dismissedNoticeKey, setDismissedNoticeKey] = useState<string | null>(null);
   const [testNotice, setTestNotice] = useState<CancellationSummary | null>(null);
   const [updateNotice, setUpdateNotice] = useState<UpdateCheckResult | null>(null);
@@ -142,12 +143,14 @@ function AppShell() {
         live: data.einstellungen.vp_live_days ?? {},
         std: data.einstellungen.vp_standard_plan ?? {},
         holidays: data.einstellungen.cached_holidays ?? [],
+        gcolors: data.einstellungen.google_colors ?? {},
       }),
     [
       data.einstellungen.vp_hidden_courses,
       data.einstellungen.vp_live_days,
       data.einstellungen.vp_standard_plan,
       data.einstellungen.cached_holidays,
+      data.einstellungen.google_colors,
     ]
   );
 
@@ -900,6 +903,11 @@ function AppShell() {
     navigateToPage("noten");
   };
 
+  const handleOpenTermin = (terminId: number) => {
+    setJumpTerminId(terminId);
+    navigateToPage("planer");
+  };
+
   const isAndroidApp =
     isTauriRuntime() && /android/i.test(navigator.userAgent);
 
@@ -1036,10 +1044,16 @@ function AppShell() {
               <DashboardPage
                 onNavigate={navigateToPage}
                 onSelectSubject={handleOpenSubject}
+                onSelectTermin={handleOpenTermin}
               />
             )}
 
-            {activePage === "planer" && <PlanerPage />}
+            {activePage === "planer" && (
+              <PlanerPage
+                initialTerminId={jumpTerminId}
+                onClearInitialTermin={() => setJumpTerminId(null)}
+              />
+            )}
 
             {activePage === "noten" && (
               <NotenPage

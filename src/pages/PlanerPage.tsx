@@ -41,6 +41,7 @@ import { findHolidayForDate } from "../lib/holidays";
 import { syncVpMobilReferenceWeek } from "../lib/liveSync";
 import { pullGoogleCalendarNow, syncGoogleCalendarNow } from "../lib/googleCalendar";
 import { formatShortDate } from "../lib/scoring";
+import { analyzeGermanText } from "../lib/spellcheck";
 import { usePlaner } from "../store/usePlanerStore";
 import type { Termin } from "../types/planer";
 
@@ -73,7 +74,34 @@ const TAB_OPTIONS = [
   { value: "list" as PlanerTab, label: "Liste", icon: List },
 ];
 
-export function PlanerPage() {
+function getIsoWeekNumber(date: Date): number {
+  const tmp = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
+  const dayNum = tmp.getUTCDay() || 7;
+  tmp.setUTCDate(tmp.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
+  return Math.ceil(((tmp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7);
+}
+
+function getWeekDaysMondayFirst(anchor: Date): Date[] {
+  const day = anchor.getDay();
+  const diffToMonday = day === 0 ? -6 : 1 - day;
+  const monday = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() + diffToMonday);
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    return d;
+  });
+}
+
+interface PlanerPageProps {
+  initialTerminId?: number | null;
+  onClearInitialTermin?: () => void;
+}
+
+export function PlanerPage({
+  initialTerminId,
+  onClearInitialTermin,
+}: PlanerPageProps = {}) {
   const {
     data,
     updateSetting,
@@ -122,6 +150,7 @@ export function PlanerPage() {
   const daySlotTargetsRef = useRef<
     Map<string, { stunde: string; start: string; ende: string; raum?: string; fach?: string }>
   >(new Map());
+  const mobileSwipeXRef = useRef<number | null>(null);
 
   const today = useMemo(() => new Date(), []);
   const todayIso = toIsoDate(today);
@@ -435,6 +464,21 @@ export function PlanerPage() {
     setFormNotiz(t.notiz ?? "");
     setDrawerOpen(true);
   };
+
+  useEffect(() => {
+    if (!initialTerminId) return;
+    const target = data.termine.find((t) => t.id === initialTerminId);
+    if (target) {
+      const d = fromIsoDate(target.datum);
+      setActiveTab("calendar");
+      setViewYear(d.getFullYear());
+      setViewMonth(d.getMonth());
+      setCalDayDate(d);
+      openEditDrawer(target);
+    }
+    onClearInitialTermin?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTerminId]);
 
   const handleSaveTermin = (e: React.FormEvent) => {
     e.preventDefault();
@@ -821,7 +865,7 @@ export function PlanerPage() {
               />
 
               {calendarMode === "month" ? (
-                <div className="flex items-center gap-1.5">
+                <div className="hidden items-center gap-1.5 md:flex">
                   <button
                     type="button"
                     onClick={() => shiftMonth(-1)}
@@ -999,11 +1043,557 @@ export function PlanerPage() {
           )}
         </div>
 
-        {/* === TAB 1: KALENDER (MONAT + DURCHGETAKTETE TAGES-TIMELINE) === */}
+        {/* === TAB 1: KALENDER (MONAT AUF DESKTOP, ENTWURF A WOCHENLEISTE + AGENDA AUF HANDY) === */}
         {activeTab === "calendar" && calendarMode === "month" && (
+          <>
+          {/* === MOBILE ENTWURF A: Kompakte 7-Tage-Wochenleiste + luftige Tages-Agenda === */}
+          <div
+            key="calendar-mobile-week"
+            className="animate-page-enter mt-4 overflow-hidden rounded-xl border md:hidden"
+            style={{
+              background: "var(--bg-surface)",
+              borderColor: "var(--border)",
+              boxShadow: "var(--shadow-card)",
+            }}
+            onTouchStart={(e) => {
+              mobileSwipeXRef.current = e.touches[0]?.clientX ?? null;
+            }}
+            onTouchEnd={(e) => {
+              const startX = mobileSwipeXRef.current;
+              mobileSwipeXRef.current = null;
+              const endX = e.changedTouches[0]?.clientX;
+              if (startX === null || endX === undefined) return;
+              const dx = endX - startX;
+              if (Math.abs(dx) < 55) return;
+              const next = new Date(calDayDate);
+              next.setDate(next.getDate() + (dx < 0 ? 7 : -7));
+              setCalDayDate(next);
+              setViewYear(next.getFullYear());
+              setViewMonth(next.getMonth());
+            }}
+          >
+            {(() => {
+              const weekDays = getWeekDaysMondayFirst(calDayDate);
+              const weekNum = getIsoWeekNumber(calDayDate);
+              const selectedIso = toIsoDate(calDayDate);
+              const selectedHoliday = findHolidayForDate(selectedIso, cached_holidays);
+              const selectedItems = termineByDate.get(selectedIso) ?? [];
+              const allDayItems = selectedItems.filter(
+                (t) =>
+                  !t.start ||
+                  !t.ende ||
+                  (t.endDatum && t.endDatum > t.datum)
+              );
+              const timedItems = selectedItems.filter(
+                (t) =>
+                  Boolean(t.start && t.ende) &&
+                  !(t.endDatum && t.endDatum > t.datum)
+              );
+              const wkKey = toPlanWeekdayKey(calDayDate);
+              const stdSlots = vp_standard_plan[wkKey] ?? [];
+              const liveSlots = vp_live_days?.[selectedIso];
+              const isWeekend = calDayDate.getDay() === 0 || calDayDate.getDay() === 6;
+              const mergedSlots =
+                isWeekend || selectedHoliday
+                  ? []
+                  : liveSlots && liveSlots.length > 0
+                    ? mergeLiveWithStandardCancellations(liveSlots, stdSlots, vp_hidden_courses)
+                    : stdSlots;
+              const timeline = buildDayTimeline(mergedSlots, [], vp_hidden_courses);
+              const usedTimedIds = new Set<number>();
+
+              const shiftWeek = (deltaDays: number) => {
+                const next = new Date(calDayDate);
+                next.setDate(next.getDate() + deltaDays);
+                setCalDayDate(next);
+                setViewYear(next.getFullYear());
+                setViewMonth(next.getMonth());
+              };
+
+              return (
+                <>
+                  {/* Wochen-Header */}
+                  <div
+                    className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5"
+                    style={{ borderColor: "var(--border)" }}
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className="text-[10.5px] font-semibold tracking-[0.06em] uppercase"
+                        style={{ color: "var(--text-muted)" }}
+                      >
+                        KW {String(weekNum).padStart(2, "0")}
+                      </div>
+                      <div className="truncate text-[14.5px] font-semibold">
+                        {MONTHS_DE[calDayDate.getMonth()]} {calDayDate.getFullYear()}
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => shiftWeek(-7)}
+                        aria-label="Vorherige Woche"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors active:bg-[var(--bg-hover)]"
+                        style={{
+                          background: "var(--bg-subtle)",
+                          borderColor: "var(--border)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const now = new Date();
+                          setCalDayDate(now);
+                          setViewYear(now.getFullYear());
+                          setViewMonth(now.getMonth());
+                        }}
+                        className="h-8 rounded-lg border px-2.5 text-[11.5px] font-medium transition-colors active:bg-[var(--bg-hover)]"
+                        style={{
+                          background: "var(--bg-subtle)",
+                          borderColor: "var(--border)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        Heute
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shiftWeek(7)}
+                        aria-label="Nächste Woche"
+                        className="flex h-8 w-8 items-center justify-center rounded-lg border transition-colors active:bg-[var(--bg-hover)]"
+                        style={{
+                          background: "var(--bg-subtle)",
+                          borderColor: "var(--border)",
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 7-Tage-Wochenleiste */}
+                  <div
+                    className="grid grid-cols-7 gap-1 border-b px-2 py-2"
+                    style={{
+                      borderColor: "var(--border)",
+                      background: "var(--bg-app)",
+                    }}
+                  >
+                    {weekDays.map((d, i) => {
+                      const iso = toIsoDate(d);
+                      const isSel = iso === selectedIso;
+                      const isTodayCell = iso === todayIso;
+                      const items = termineByDate.get(iso) ?? [];
+                      const hol = findHolidayForDate(iso, cached_holidays);
+                      const hasImp = items.some(
+                        (t) => t.wichtig || IMPORTANT_TYPES.has(t.typ.toLowerCase())
+                      );
+                      const hasNorm = items.some(
+                        (t) => !(t.wichtig || IMPORTANT_TYPES.has(t.typ.toLowerCase()))
+                      );
+                      const isWknd = i >= 5;
+
+                      return (
+                        <button
+                          key={iso}
+                          type="button"
+                          onClick={() => {
+                            setCalDayDate(d);
+                            setViewYear(d.getFullYear());
+                            setViewMonth(d.getMonth());
+                          }}
+                          className="flex flex-col items-center gap-1 rounded-xl py-2 transition-all active:scale-95"
+                          style={{
+                            background: isSel ? "var(--accent)" : "transparent",
+                            color: isSel
+                              ? "#fff"
+                              : isTodayCell
+                                ? "var(--accent)"
+                                : isWknd
+                                  ? "var(--text-muted)"
+                                  : "var(--text-primary)",
+                            boxShadow:
+                              !isSel && isTodayCell
+                                ? "inset 0 0 0 1px var(--accent-border)"
+                                : "none",
+                          }}
+                        >
+                          <span
+                            className="text-[10px] font-medium uppercase"
+                            style={{
+                              opacity: isSel ? 0.9 : 0.72,
+                            }}
+                          >
+                            {WEEKDAYS_SHORT_DE[i]}
+                          </span>
+                          <span className="text-[13px] font-semibold leading-none tabular-nums">
+                            {d.getDate()}
+                          </span>
+                          <span className="flex h-[5px] items-center justify-center gap-0.5">
+                            {hol && (
+                              <span
+                                className="h-[5px] w-[5px] rounded-full"
+                                style={{
+                                  background: isSel ? "#fff" : "var(--success)",
+                                }}
+                              />
+                            )}
+                            {hasImp && (
+                              <span
+                                className="h-[5px] w-[5px] rounded-full"
+                                style={{
+                                  background: isSel ? "#fff" : "var(--highlight)",
+                                }}
+                              />
+                            )}
+                            {hasNorm && (
+                              <span
+                                className="h-[5px] w-[5px] rounded-full"
+                                style={{
+                                  background: isSel
+                                    ? "rgba(255,255,255,0.8)"
+                                    : "var(--accent)",
+                                }}
+                              />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Tages-Agenda header */}
+                  <div
+                    className="flex items-center justify-between gap-2 px-3.5 pt-3 pb-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[13.5px] font-semibold">
+                        {formatGermanFullDate(calDayDate)}
+                      </div>
+                      {selectedHoliday && (
+                        <div
+                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium"
+                          style={{ color: "var(--success)" }}
+                        >
+                          {selectedHoliday.name}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openNewDrawer(selectedIso)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-white transition-opacity active:opacity-85"
+                      style={{ background: "var(--accent)" }}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Neu
+                    </button>
+                  </div>
+
+                  {/* Agenda-Einträge */}
+                  <div className="space-y-2 px-3.5 pb-4">
+                    {/* Ganztägige & mehrtägige Termine */}
+                    {allDayItems.map((t) => {
+                      const isImp =
+                        t.wichtig || IMPORTANT_TYPES.has(t.typ.toLowerCase());
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => openEditDrawer(t)}
+                          className="flex w-full items-stretch gap-2.5 rounded-xl border p-3 text-left transition-colors active:bg-[var(--bg-subtle)]"
+                          style={{
+                            background: isImp
+                              ? "var(--highlight-soft)"
+                              : "var(--accent-soft)",
+                            borderColor: isImp
+                              ? "var(--highlight-border)"
+                              : "var(--accent-border)",
+                          }}
+                        >
+                          <div
+                            className="w-1 shrink-0 rounded-full"
+                            style={{
+                              background: isImp
+                                ? "var(--highlight)"
+                                : "var(--accent)",
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                              <span className="break-words text-[13px] font-semibold">
+                                {t.typ}
+                                {t.fach && t.fach !== "Allgemein"
+                                  ? ` · ${t.fach}`
+                                  : ""}
+                              </span>
+                              <span
+                                className="shrink-0 text-[11px] font-medium"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {t.endDatum && t.endDatum > t.datum
+                                  ? `${t.datum.slice(8)}.${t.datum.slice(5, 7)}.–${t.endDatum.slice(8)}.${t.endDatum.slice(5, 7)}.`
+                                  : "Ganztägig"}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-0.5 break-words text-[12.5px]"
+                              style={{ color: "var(--text-primary)" }}
+                            >
+                              {t.titel}
+                            </div>
+                            {t.notiz && (
+                              <div
+                                className="mt-1 break-words text-[11.5px]"
+                                style={{ color: "var(--text-secondary)" }}
+                              >
+                                {t.notiz}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                    {/* Stunden, Pausen & überlappende zeitliche Termine */}
+                    {timeline.map((entry, idx) => {
+                      if (entry.kind === "break") {
+                        return (
+                          <div
+                            key={`brk-${idx}`}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-dashed px-3 py-2 text-[11.5px]"
+                            style={{
+                              borderColor: "var(--border-strong)",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            <span className="inline-flex items-center gap-1.5 font-medium">
+                              <Coffee className="h-3.5 w-3.5" />
+                              {entry.label} ({entry.minutes} Min.)
+                            </span>
+                            <span className="tabular-nums">
+                              {entry.start}–{entry.ende}
+                            </span>
+                          </div>
+                        );
+                      }
+
+                      const slot = entry.slot;
+                      const cancelled = isLessonCancelled(slot);
+                      const courseInfo = formatCourseDisplay(slot.fach);
+                      const overlapping = timedItems.filter((t) => {
+                        if (t.stunde && t.stunde === slot.stunde) return true;
+                        if (slot.start && slot.ende && t.start && t.ende) {
+                          return t.start < slot.ende && t.ende > slot.start;
+                        }
+                        return false;
+                      });
+                      overlapping.forEach((t) => usedTimedIds.add(t.id));
+
+                      if (overlapping.length > 0) {
+                        return overlapping.map((t) => {
+                          const isImp =
+                            t.wichtig || IMPORTANT_TYPES.has(t.typ.toLowerCase());
+                          return (
+                            <button
+                              key={`ov-${idx}-${t.id}`}
+                              type="button"
+                              onClick={() => openEditDrawer(t)}
+                              className="flex w-full items-stretch gap-2.5 rounded-xl border p-3 text-left transition-colors active:bg-[var(--bg-subtle)]"
+                              style={{
+                                background: isImp
+                                  ? "var(--highlight-soft)"
+                                  : "var(--accent-soft)",
+                                borderColor: isImp
+                                  ? "var(--highlight-border)"
+                                  : "var(--accent-border)",
+                              }}
+                            >
+                              <div
+                                className="w-1 shrink-0 rounded-full"
+                                style={{
+                                  background: isImp
+                                    ? "var(--highlight)"
+                                    : "var(--accent)",
+                                }}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                  <span className="break-words text-[13px] font-semibold">
+                                    {slot.stunde}. {courseInfo.name || slot.fach} · {t.typ}
+                                  </span>
+                                  <span className="shrink-0 text-[11px] font-medium tabular-nums" style={{ color: "var(--text-muted)" }}>
+                                    {t.start}–{t.ende}
+                                  </span>
+                                </div>
+                                <div className="mt-0.5 break-words text-[12.5px]">
+                                  {t.titel}
+                                </div>
+                                <div
+                                  className="mt-1 flex flex-wrap gap-x-2 text-[11px]"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  {slot.raum && <span>Raum {slot.raum}</span>}
+                                  {slot.lehrer && <span>{slot.lehrer}</span>}
+                                </div>
+                                {t.notiz && (
+                                  <div
+                                    className="mt-1 break-words text-[11.5px]"
+                                    style={{ color: "var(--text-secondary)" }}
+                                  >
+                                    {t.notiz}
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+                          );
+                        });
+                      }
+
+                      return (
+                        <div
+                          key={`les-${idx}`}
+                          className="flex items-stretch gap-2.5 rounded-xl border px-3 py-2.5"
+                          style={{
+                            background: cancelled
+                              ? "var(--warn-soft)"
+                              : "var(--bg-app)",
+                            borderColor: cancelled
+                              ? "var(--warn-border)"
+                              : "var(--border)",
+                          }}
+                        >
+                          <div
+                            className="w-1 shrink-0 rounded-full"
+                            style={{
+                              background: cancelled
+                                ? "var(--warn)"
+                                : "var(--border-strong)",
+                            }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span
+                                className={`truncate text-[13px] font-medium ${cancelled ? "line-through opacity-80" : ""}`}
+                              >
+                                {slot.stunde}. {courseInfo.name || slot.fach}
+                              </span>
+                              <span
+                                className="shrink-0 text-[11px] tabular-nums"
+                                style={{ color: "var(--text-muted)" }}
+                              >
+                                {slot.start}–{slot.ende}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px]"
+                              style={{ color: "var(--text-muted)" }}
+                            >
+                              {cancelled ? (
+                                <span
+                                  className="font-semibold"
+                                  style={{ color: "var(--warn)" }}
+                                >
+                                  {getCancellationBadgeLabel(slot)}
+                                </span>
+                              ) : (
+                                <>
+                                  {slot.raum && <span>Raum {slot.raum}</span>}
+                                  {slot.lehrer && <span>{slot.lehrer}</span>}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {/* Zeitliche Termine außerhalb von Schulstunden */}
+                    {timedItems
+                      .filter((t) => !usedTimedIds.has(t.id))
+                      .map((t) => {
+                        const isImp =
+                          t.wichtig || IMPORTANT_TYPES.has(t.typ.toLowerCase());
+                        return (
+                          <button
+                            key={`free-${t.id}`}
+                            type="button"
+                            onClick={() => openEditDrawer(t)}
+                            className="flex w-full items-stretch gap-2.5 rounded-xl border p-3 text-left transition-colors active:bg-[var(--bg-subtle)]"
+                            style={{
+                              background: isImp
+                                ? "var(--highlight-soft)"
+                                : "var(--accent-soft)",
+                              borderColor: isImp
+                                ? "var(--highlight-border)"
+                                : "var(--accent-border)",
+                            }}
+                          >
+                            <div
+                              className="w-1 shrink-0 rounded-full"
+                              style={{
+                                background: isImp
+                                  ? "var(--highlight)"
+                                  : "var(--accent)",
+                              }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                                <span className="break-words text-[13px] font-semibold">
+                                  {t.typ}
+                                  {t.fach && t.fach !== "Allgemein"
+                                    ? ` · ${t.fach}`
+                                    : ""}
+                                </span>
+                                <span
+                                  className="shrink-0 text-[11px] font-medium tabular-nums"
+                                  style={{ color: "var(--text-muted)" }}
+                                >
+                                  {t.start}–{t.ende}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 break-words text-[12.5px]">
+                                {t.titel}
+                              </div>
+                              {t.notiz && (
+                                <div
+                                  className="mt-1 break-words text-[11.5px]"
+                                  style={{ color: "var(--text-secondary)" }}
+                                >
+                                  {t.notiz}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+
+                    {selectedItems.length === 0 && timeline.length === 0 && (
+                      <div
+                        className="rounded-xl border border-dashed px-4 py-6 text-center text-[12.5px]"
+                        style={{
+                          borderColor: "var(--border-strong)",
+                          color: "var(--text-muted)",
+                        }}
+                      >
+                        Keine Stunden oder Termine an diesem Tag.
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+
+          {/* === DESKTOP: Klassische 7-Spalten Monatsansicht === */}
           <div
             key="calendar-month"
-            className="animate-page-enter mt-4 overflow-hidden rounded-xl border"
+            className="animate-page-enter mt-4 hidden overflow-hidden rounded-xl border md:block"
             style={{
               background: "var(--bg-surface)",
               borderColor: "var(--border)",
@@ -1232,6 +1822,7 @@ export function PlanerPage() {
               })}
             </div>
           </div>
+          </>
         )}
 
         {activeTab === "calendar" && calendarMode === "day" && (
@@ -2301,6 +2892,10 @@ export function PlanerPage() {
                   id="termin-title"
                   type="text"
                   autoFocus
+                  lang="de"
+                  spellCheck={true}
+                  autoCorrect="on"
+                  autoCapitalize="sentences"
                   placeholder="z. B. Klausur Analysis oder Heft mitbringen"
                   value={formTitel}
                   onChange={(e) => setFormTitel(e.target.value)}
@@ -2311,6 +2906,41 @@ export function PlanerPage() {
                     color: "var(--text-primary)",
                   }}
                 />
+                {(() => {
+                  const check = analyzeGermanText(formTitel);
+                  if (check.suggestions.length === 0) return null;
+                  return (
+                    <div
+                      className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]"
+                      style={{
+                        background: "color-mix(in srgb, var(--accent) 8%, transparent)",
+                        borderColor: "color-mix(in srgb, var(--accent) 28%, transparent)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span className="min-w-0 truncate">
+                        Korrektur:{" "}
+                        <strong style={{ color: "var(--text-primary)" }}>
+                          {check.suggestions
+                            .slice(0, 3)
+                            .map((s) => `${s.original} → ${s.replacement}`)
+                            .join(", ")}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFormTitel(check.corrected)}
+                        className="shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-opacity hover:opacity-85"
+                        style={{
+                          background: "var(--accent)",
+                          color: "var(--accent-fg, #fff)",
+                        }}
+                      >
+                        Verbessern
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Cleanes In-App-Datum / Zeitraum (kein weißes Windows-Popup mehr!) */}
@@ -2463,6 +3093,10 @@ export function PlanerPage() {
                 <textarea
                   id="termin-note"
                   rows={2}
+                  lang="de"
+                  spellCheck={true}
+                  autoCorrect="on"
+                  autoCapitalize="sentences"
                   placeholder="Themen, Seiten oder Materialien…"
                   value={formNotiz}
                   onChange={(e) => setFormNotiz(e.target.value)}
@@ -2473,6 +3107,41 @@ export function PlanerPage() {
                     color: "var(--text-primary)",
                   }}
                 />
+                {(() => {
+                  const check = analyzeGermanText(formNotiz);
+                  if (check.suggestions.length === 0) return null;
+                  return (
+                    <div
+                      className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px]"
+                      style={{
+                        background: "color-mix(in srgb, var(--accent) 8%, transparent)",
+                        borderColor: "color-mix(in srgb, var(--accent) 28%, transparent)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      <span className="min-w-0 truncate">
+                        Korrektur:{" "}
+                        <strong style={{ color: "var(--text-primary)" }}>
+                          {check.suggestions
+                            .slice(0, 3)
+                            .map((s) => `${s.original} → ${s.replacement}`)
+                            .join(", ")}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFormNotiz(check.corrected)}
+                        className="shrink-0 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-opacity hover:opacity-85"
+                        style={{
+                          background: "var(--accent)",
+                          color: "var(--accent-fg, #fff)",
+                        }}
+                      >
+                        Verbessern
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Toggles */}

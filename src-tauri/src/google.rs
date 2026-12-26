@@ -1011,8 +1011,73 @@ fn compute_event_hash(
     ))
 }
 
+fn resolve_event_color<'a>(
+    colors: &'a HashMap<String, String>,
+    key: &str,
+    default_id: &'a str,
+) -> &'a str {
+    let k = key.trim().to_lowercase();
+    if let Some(v) = colors.get(&k).or_else(|| colors.get(key.trim())) {
+        let vt = v.trim();
+        if matches!(
+            vt,
+            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11"
+        ) {
+            return vt;
+        }
+    }
+    default_id
+}
+
+fn default_color_for_typ(typ: &str) -> &'static str {
+    match typ.trim().to_lowercase().as_str() {
+        "klausur" | "klassenarbeit" => "11",
+        "test" => "6",
+        "referat" => "4",
+        "hausaufgabe" => "7",
+        "abgabe" => "5",
+        "erinnerung" => "9",
+        "bemerkung" => "3",
+        "veranstaltung" => "1",
+        _ => "9",
+    }
+}
+
 fn parse_google_summary(summary: &str, default_typ: &str) -> (String, String, String) {
     let s = summary.trim();
+    // Option A Format: "6. Geschichte · Referat: Weimarer Republik" oder "6. Referat: Weimarer Republik"
+    if let Some((left, right)) = s.split_once(" · ") {
+        if let Some((typ, titel)) = right.split_once(':') {
+            let fach_part = left
+                .split_once('.')
+                .map(|(_, rest)| rest.trim())
+                .unwrap_or(left.trim());
+            let clean_fach = if fach_part.is_empty() {
+                "Allgemein".to_string()
+            } else {
+                fach_part.to_string()
+            };
+            let clean_typ = if typ.trim().is_empty() {
+                default_typ.to_string()
+            } else {
+                typ.trim().to_string()
+            };
+            return (clean_typ, clean_fach, titel.trim().to_string());
+        }
+    }
+    // Option A Format ohne Fach: "6. Erinnerung: Sekretariat"
+    if let Some((dot_left, dot_right)) = s.split_once(". ") {
+        if !dot_left.is_empty() && dot_left.chars().all(|c| c.is_ascii_digit()) {
+            if let Some((typ, titel)) = dot_right.split_once(':') {
+                let clean_typ = if typ.trim().is_empty() {
+                    default_typ.to_string()
+                } else {
+                    typ.trim().to_string()
+                };
+                return (clean_typ, "Allgemein".to_string(), titel.trim().to_string());
+            }
+        }
+    }
     if let Some(rest) = s.strip_prefix('[') {
         if let Some(close) = rest.find(']') {
             let typ = rest[..close].trim().to_string();
@@ -1038,8 +1103,11 @@ fn parse_google_description(desc: &str) -> (String, Option<String>) {
     let mut stunde = String::new();
     let mut note_lines: Vec<&str> = Vec::new();
     for line in desc.lines() {
-        if let Some(rest) = line.trim().strip_prefix("Stunde:") {
+        let tr = line.trim();
+        if let Some(rest) = tr.strip_prefix("Stunde:") {
             stunde = rest.trim().to_string();
+        } else if tr.starts_with("Lehrer:") {
+            continue;
         } else {
             note_lines.push(line);
         }
@@ -1843,6 +1911,7 @@ pub async fn sync_calendar_categories(
     holidays: Vec<HolidayEntry>,
     termine: Vec<CalendarTermin>,
     only_dates: Option<Vec<String>>,
+    google_colors: HashMap<String, String>,
 ) -> Result<CalendarSyncResult, String> {
     let _guard = sync_lock().lock().await;
 
@@ -1971,6 +2040,37 @@ pub async fn sync_calendar_categories(
     let mut exam_count = 0usize;
     let mut reminder_count = 0usize;
 
+    let color_school = resolve_event_color(&google_colors, "school", "10").to_string();
+    let color_break = resolve_event_color(&google_colors, "break", "8").to_string();
+    let color_cancelled = resolve_event_color(&google_colors, "cancelled", "11").to_string();
+
+    // Option A (Ersetzen / Zusammenführen): Überlappende zeitliche Termine pro Tag sammeln,
+    // damit die normale Schulstunde durch einen einzigen vollbreiten Termin ersetzt wird.
+    let mut merged_lesson_meta: HashMap<u64, (String, String, String)> = HashMap::new();
+    let timed_termine_by_date: HashMap<String, Vec<(u64, u32, u32)>> = {
+        let mut map: HashMap<String, Vec<(u64, u32, u32)>> = HashMap::new();
+        for t in &termine {
+            if t.google_id != "Google Sync" {
+                continue;
+            }
+            if let Some(ref end_s) = t.end_datum {
+                if !end_s.trim().is_empty() && end_s.trim() > t.datum.trim() {
+                    continue;
+                }
+            }
+            if let (Some(s_t), Some(e_t)) = (norm_hhmm(&t.start), norm_hhmm(&t.ende)) {
+                let s_m = time_to_minutes(&s_t);
+                let e_m = time_to_minutes(&e_t);
+                if e_m > s_m {
+                    map.entry(t.datum.trim().to_string())
+                        .or_default()
+                        .push((t.id, s_m, e_m));
+                }
+            }
+        }
+        map
+    };
+
     // 1. Stundenplan (volle Spaltenbreite, keine kurzen Wechselpausen als eigene Events!)
     for curr in &target_days {
         let wd = curr.weekday().num_days_from_monday();
@@ -1990,6 +2090,7 @@ pub async fn sync_calendar_categories(
             if s.start.is_empty() || s.ende.is_empty() {
                 continue;
             }
+            let start_min = time_to_minutes(&s.start);
             let end_min = time_to_minutes(&s.ende);
 
             let mut short_break_note: Option<String> = None;
@@ -2011,7 +2112,7 @@ pub async fn sync_calendar_categories(
                                 "",
                                 &brk_start_key,
                                 &brk_end_key,
-                                "8",
+                                &color_break,
                                 None,
                             );
                             long_break_desired = Some(DesiredEvent {
@@ -2025,7 +2126,7 @@ pub async fn sync_calendar_categories(
                                     "description": "",
                                     "start": { "dateTime": format!("{iso}T{}:00", s.ende), "timeZone": "Europe/Berlin" },
                                     "end": { "dateTime": format!("{iso}T{}:00", next_s.start), "timeZone": "Europe/Berlin" },
-                                    "colorId": "8",
+                                    "colorId": color_break,
                                     "extendedProperties": { "private": { "source": "schulplaner_auto", "category": "break", "syncKey": brk_key, "syncHash": brk_hash } },
                                     "reminders": { "useDefault": false, "overrides": [] }
                                 }),
@@ -2038,6 +2139,30 @@ pub async fn sync_calendar_categories(
                         }
                     }
                 }
+            }
+
+            // Option A: Liegt in genau dieser Stunde ein eigener synchronisierter Termin
+            // (z. B. Referat, Klausur, Test), lassen wir die normale Schulstunde weg,
+            // damit der Termin 100 % volle Breite bekommt und nichts 50/50 gequetscht wird!
+            let overlapping_ids: Vec<u64> = timed_termine_by_date
+                .get(&iso)
+                .map(|list| {
+                    list.iter()
+                        .filter(|(_, ts, te)| *ts < end_min && *te > start_min)
+                        .map(|(tid, _, _)| *tid)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !overlapping_ids.is_empty() {
+                for tid in overlapping_ids {
+                    merged_lesson_meta
+                        .entry(tid)
+                        .or_insert_with(|| (s.stunde.clone(), s.raum.clone(), s.lehrer.clone()));
+                }
+                if let Some(brk_d) = long_break_desired {
+                    desired_school.push(brk_d);
+                }
+                continue;
             }
 
             let cancelled = is_cancelled_slot(s);
@@ -2088,7 +2213,11 @@ pub async fn sync_calendar_categories(
             } else {
                 format!("Raum {}", s.raum)
             };
-            let color_id = if cancelled { "11" } else { "" };
+            let color_id = if cancelled {
+                color_cancelled.as_str()
+            } else {
+                color_school.as_str()
+            };
             let start_key = format!("{iso}T{}", s.start);
             let end_key = format!("{iso}T{}", s.ende);
             let sync_key = format!("school:{iso}:{}", s.stunde.trim());
@@ -2102,10 +2231,11 @@ pub async fn sync_calendar_categories(
                 None,
             );
 
-            let mut body = serde_json::json!({
+            let body = serde_json::json!({
                 "summary": summary,
                 "location": location,
                 "description": desc,
+                "colorId": color_id,
                 "start": { "dateTime": format!("{iso}T{}:00", s.start), "timeZone": "Europe/Berlin" },
                 "end": { "dateTime": format!("{iso}T{}:00", s.ende), "timeZone": "Europe/Berlin" },
                 "extendedProperties": {
@@ -2118,9 +2248,6 @@ pub async fn sync_calendar_categories(
                 },
                 "reminders": { "useDefault": false, "overrides": [] }
             });
-            if cancelled {
-                body["colorId"] = serde_json::json!("11");
-            }
 
             desired_school.push(DesiredEvent {
                 sync_key,
@@ -2161,28 +2288,62 @@ pub async fn sync_calendar_categories(
 
         let is_exam = is_exam_type(&t.typ);
         let nice_termin_fach = format_course_nice(&t.fach);
-        let summary = if nice_termin_fach.is_empty()
-            || nice_termin_fach == "Allgemein"
-            || nice_termin_fach == "Pause"
-            || nice_termin_fach == "Freistunde"
-        {
-            format!("[{}] {}", t.typ, t.titel)
-        } else {
+        let has_fach = !nice_termin_fach.is_empty()
+            && nice_termin_fach != "Allgemein"
+            && nice_termin_fach != "Pause"
+            && nice_termin_fach != "Freistunde";
+
+        let merged_meta = merged_lesson_meta.get(&t.id);
+        let summary = if let Some((stunde_nr, _, _)) = merged_meta {
+            // Option A vollbreiter kombinierter Titel: "6. Geschichte · Referat: Weimarer Republik"
+            let st_prefix = if stunde_nr.trim().is_empty() {
+                String::new()
+            } else {
+                format!("{}. ", stunde_nr.trim())
+            };
+            if has_fach {
+                format!("{st_prefix}{nice_termin_fach} · {}: {}", t.typ, t.titel)
+            } else {
+                format!("{st_prefix}{}: {}", t.typ, t.titel)
+            }
+        } else if has_fach {
             format!("[{}] {}: {}", t.typ, nice_termin_fach, t.titel)
+        } else {
+            format!("[{}] {}", t.typ, t.titel)
         };
-        let location = if t.raum.is_empty() {
+
+        let raw_room = if !t.raum.is_empty() {
+            t.raum.as_str()
+        } else {
+            merged_meta.map(|(_, r, _)| r.as_str()).unwrap_or("")
+        };
+        let location = if raw_room.is_empty() {
             String::new()
         } else {
-            format!("Raum {}", t.raum)
+            format!("Raum {raw_room}")
         };
 
         let mut desc = t.notiz.clone().unwrap_or_default();
+        if let Some((_, _, lehrer)) = merged_meta {
+            if !lehrer.trim().is_empty() && !desc.contains("Lehrer:") {
+                if !desc.is_empty() {
+                    desc.push('\n');
+                }
+                desc.push_str(&format!("Lehrer: {}", lehrer.trim()));
+            }
+        }
         if !t.stunde.is_empty() {
             if !desc.is_empty() {
                 desc.push('\n');
             }
             desc.push_str(&format!("Stunde: {}", t.stunde));
         }
+
+        let termin_color = resolve_event_color(
+            &google_colors,
+            &t.typ,
+            default_color_for_typ(&t.typ),
+        );
 
         let valid_timed = match (norm_hhmm(&t.start), norm_hhmm(&t.ende)) {
             (Some(s_t), Some(e_t)) if e_t > s_t => Some((s_t, e_t)),
@@ -2249,7 +2410,7 @@ pub async fn sync_calendar_categories(
             &desc,
             &start_key,
             &end_key,
-            "",
+            termin_color,
             rem_mins,
         );
 
@@ -2257,6 +2418,7 @@ pub async fn sync_calendar_categories(
             "summary": summary,
             "location": location,
             "description": desc,
+            "colorId": termin_color,
             "start": start_json,
             "end": end_json,
             "extendedProperties": {
@@ -2939,5 +3101,46 @@ mod tests {
         assert!(plan.to_update.is_empty(), "Darf nicht PATCH zwischen date und dateTime nutzen!");
         assert_eq!(plan.to_delete, vec!["ev_all_day"]);
         assert_eq!(plan.to_create.len(), 1);
+    }
+
+    #[test]
+    fn parse_option_a_summary_and_description_roundtrip() {
+        let (typ, fach, titel) =
+            parse_google_summary("6. Geschichte · Referat: Weimarer Republik", "Termin");
+        assert_eq!(typ, "Referat");
+        assert_eq!(fach, "Geschichte");
+        assert_eq!(titel, "Weimarer Republik");
+
+        let (typ2, fach2, titel2) =
+            parse_google_summary("6. Erinnerung: Sekretariat abholen", "Erinnerung");
+        assert_eq!(typ2, "Erinnerung");
+        assert_eq!(fach2, "Allgemein");
+        assert_eq!(titel2, "Sekretariat abholen");
+
+        let (typ3, fach3, titel3) =
+            parse_google_summary("[Klausur] Mathematik: Analysis", "Termin");
+        assert_eq!(typ3, "Klausur");
+        assert_eq!(fach3, "Mathematik");
+        assert_eq!(titel3, "Analysis");
+
+        let (stunde, notiz) =
+            parse_google_description("Seiten 42-48\nLehrer: Müller\nStunde: 6");
+        assert_eq!(stunde, "6");
+        assert_eq!(notiz.as_deref(), Some("Seiten 42-48"));
+    }
+
+    #[test]
+    fn resolve_event_color_respects_custom_and_fallback() {
+        let mut custom = HashMap::new();
+        custom.insert("referat".to_string(), "11".to_string());
+        custom.insert("school".to_string(), "9".to_string());
+        custom.insert("Klausur".to_string(), "3".to_string());
+        custom.insert("bad".to_string(), "99".to_string());
+
+        assert_eq!(resolve_event_color(&custom, "Referat", "4"), "11");
+        assert_eq!(resolve_event_color(&custom, "school", "10"), "9");
+        assert_eq!(resolve_event_color(&custom, "Klausur", "11"), "3");
+        assert_eq!(resolve_event_color(&custom, "Hausaufgabe", "7"), "7");
+        assert_eq!(resolve_event_color(&custom, "bad", "8"), "8");
     }
 }

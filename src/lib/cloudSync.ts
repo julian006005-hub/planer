@@ -29,6 +29,11 @@ export interface CloudSyncPayload {
   subject_targets?: Record<string, number>;
   custom_subjects?: string[];
   cevex_hidden_subjects?: string[];
+  google_colors?: Record<string, string>;
+  bar_style?: "solid" | "gradient";
+  bar_animation?: boolean;
+  accent_glow?: boolean;
+  card_accent_strip?: boolean;
   noten: NoteEntry[];
   termine: Termin[];
 }
@@ -104,6 +109,11 @@ export function buildCloudSyncPayload(data: PlanerData): CloudSyncPayload {
     subject_targets: s.subject_targets ?? {},
     custom_subjects: [...(s.custom_subjects ?? [])].sort(),
     cevex_hidden_subjects: [...(s.cevex_hidden_subjects ?? [])].sort(),
+    google_colors: s.google_colors ?? {},
+    bar_style: s.bar_style ?? "solid",
+    bar_animation: Boolean(s.bar_animation),
+    accent_glow: Boolean(s.accent_glow),
+    card_accent_strip: Boolean(s.card_accent_strip),
     noten: data.noten ?? [],
     termine: data.termine ?? [],
   };
@@ -132,6 +142,11 @@ export function normalizeCloudSignature(payload: CloudSyncPayload): string {
     subject_targets: payload.subject_targets ?? {},
     custom_subjects: [...(payload.custom_subjects ?? [])].sort(),
     cevex_hidden_subjects: [...(payload.cevex_hidden_subjects ?? [])].sort(),
+    google_colors: payload.google_colors ?? {},
+    bar_style: payload.bar_style ?? "solid",
+    bar_animation: Boolean(payload.bar_animation),
+    accent_glow: Boolean(payload.accent_glow),
+    card_accent_strip: Boolean(payload.card_accent_strip),
     noten: payload.noten ?? [],
     termine: payload.termine ?? [],
   });

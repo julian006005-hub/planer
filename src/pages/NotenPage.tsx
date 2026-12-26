@@ -842,6 +842,8 @@ export function NotenPage({
                     id="new-custom-subject"
                     ref={addSubjectInputRef}
                     type="text"
+                    lang="de"
+                    spellCheck={true}
                     placeholder="z. B. Kunst, Musik, Philosophie…"
                     value={newSubjectName}
                     onChange={(e) => setNewSubjectName(e.target.value)}
@@ -961,7 +963,7 @@ export function NotenPage({
                           style={{ background: "var(--bg-hover)" }}
                         >
                           <div
-                            className="h-full rounded-full"
+                            className={`planer-bar h-full rounded-full ${s.critical ? "planer-bar-critical" : ""}`}
                             style={{ width: `${pct}%`, background: barColor }}
                           />
                         </div>
@@ -1066,7 +1068,7 @@ export function NotenPage({
                               style={{ background: "var(--bg-hover)" }}
                             >
                               <div
-                                className="h-full rounded-full transition-[width] duration-300"
+                                className={`planer-bar h-full rounded-full transition-[width] duration-300 ${s.critical ? "planer-bar-critical" : ""}`}
                                 style={{ width: `${pct}%`, background: barColor }}
                               />
                             </div>
@@ -1352,6 +1354,8 @@ export function NotenPage({
                               <input
                                 type="text"
                                 autoFocus
+                                lang="de"
+                                spellCheck={true}
                                 placeholder="z. B. Test, Vortrag, LK…"
                                 value={editingNoteText}
                                 onChange={(e) => setEditingNoteText(e.target.value)}
@@ -1476,6 +1480,8 @@ export function NotenPage({
                   </div>
                   <input
                     type="text"
+                    lang="de"
+                    spellCheck={true}
                     placeholder="Beschreibung (z. B. Test, Referat)"
                     value={newBemerkung}
                     onChange={(e) => setNewBemerkung(e.target.value)}

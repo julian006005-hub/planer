@@ -34,7 +34,7 @@ interface SidebarProps {
 
 const ROW_HEIGHT = 38;
 
-export function Sidebar({ activePage, onSelect, warningCount }: SidebarProps) {
+export function Sidebar({ activePage, onSelect }: SidebarProps) {
   const { data, resolvedTheme, updateSetting, showToast } = usePlaner();
   const activeIdx = Math.max(
     0,
@@ -134,17 +134,6 @@ export function Sidebar({ activePage, onSelect, warningCount }: SidebarProps) {
                     strokeWidth={isActive ? 2 : 1.75}
                   />
                   <span className="truncate">{item.label}</span>
-                  {item.id === "dashboard" && warningCount > 0 && (
-                    <span
-                      className="ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums"
-                      style={{
-                        background: "var(--warn-soft)",
-                        color: "var(--warn)",
-                      }}
-                    >
-                      {warningCount}
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -203,12 +192,6 @@ export function Sidebar({ activePage, onSelect, warningCount }: SidebarProps) {
                 strokeWidth={isActive ? 2.1 : 1.7}
               />
               <span>{item.shortLabel}</span>
-              {item.id === "dashboard" && warningCount > 0 && (
-                <span
-                  className="absolute right-2 top-1 h-1.5 w-1.5 rounded-full"
-                  style={{ background: "var(--warn)" }}
-                />
-              )}
             </button>
           );
         })}

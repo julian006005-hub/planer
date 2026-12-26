@@ -71,6 +71,7 @@ export async function syncGoogleCalendarNow(
       holidays: data.einstellungen.cached_holidays ?? [],
       termine: data.termine ?? [],
       onlyDates: onlyDates && onlyDates.length > 0 ? onlyDates : null,
+      googleColors: data.einstellungen.google_colors ?? {},
     });
   } catch (err) {
     return {

@@ -121,6 +121,11 @@ export interface PlanerSettings {
   subject_targets?: Record<string, number>;
   custom_subjects?: string[];
   cevex_hidden_subjects?: string[];
+  google_colors?: Record<string, string>;
+  bar_style?: "solid" | "gradient";
+  bar_animation?: boolean;
+  accent_glow?: boolean;
+  card_accent_strip?: boolean;
   cloud_sync_enabled?: boolean;
   saved_connections?: {
     google_email?: string;

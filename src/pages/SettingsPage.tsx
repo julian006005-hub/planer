@@ -20,6 +20,11 @@ import { CleanSelect } from "../components/CleanSelect";
 import { CleanTimePicker } from "../components/CleanTimePicker";
 import { SegmentedControl } from "../components/SegmentedControl";
 import { loadCloudSyncStatus, type CloudSyncStatus } from "../lib/cloudSync";
+import {
+  GOOGLE_COLOR_CATEGORIES,
+  GOOGLE_COLOR_PALETTE,
+  resolveGoogleColorId,
+} from "../lib/googleColors";
 import { GERMAN_STATES, fetchHolidaysForState } from "../lib/holidays";
 import {
   syncVpMobilReferenceWeek,
@@ -750,6 +755,86 @@ export function SettingsPage() {
                 </div>
               )}
 
+              {/* Anpassbare Google-Kalender-Farben für alle Typen */}
+              <div
+                className="rounded-lg border p-3"
+                style={{
+                  background: "var(--bg-surface)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[12px] font-semibold" style={{ color: "var(--text-primary)" }}>
+                      Farben im Google Kalender
+                    </div>
+                    <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
+                      Wähle die Google-Kalender-Farbe für Stunden, Pausen, Klausuren, Referate &amp; Hausaufgaben.
+                    </div>
+                  </div>
+                  {s.google_colors && Object.keys(s.google_colors).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => updateSetting("google_colors", {})}
+                      className="rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{
+                        borderColor: "var(--border)",
+                        color: "var(--text-secondary)",
+                      }}
+                    >
+                      Standard
+                    </button>
+                  )}
+                </div>
+
+                <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+                  {GOOGLE_COLOR_CATEGORIES.map((cat) => {
+                    const activeId = resolveGoogleColorId(s.google_colors, cat.key);
+                    return (
+                      <div
+                        key={cat.key}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2"
+                        style={{ borderColor: "var(--border)" }}
+                      >
+                        <span className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
+                          {cat.label}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {GOOGLE_COLOR_PALETTE.map((col) => {
+                            const selected = activeId === col.id;
+                            return (
+                              <button
+                                key={col.id}
+                                type="button"
+                                title={col.label}
+                                aria-label={`${cat.label}: ${col.label}`}
+                                onClick={() =>
+                                  updateSetting("google_colors", {
+                                    ...(s.google_colors ?? {}),
+                                    [cat.key]: col.id,
+                                  })
+                                }
+                                className="flex h-5 w-5 items-center justify-center rounded-full transition-transform hover:scale-110"
+                                style={{
+                                  background: col.hex,
+                                  boxShadow: selected
+                                    ? "0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--text-primary)"
+                                    : "inset 0 0 0 1px rgba(0,0,0,0.18)",
+                                }}
+                              >
+                                {selected && (
+                                  <Check className="h-3 w-3 text-[#111318]" strokeWidth={3} />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               {!googleState.hasCredentials && !googleState.connected && (
                 <div className="flex flex-wrap items-center gap-2 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
                   <span>Einmalig nötig:</span>
@@ -889,6 +974,104 @@ export function SettingsPage() {
             showToast("Warnfarbe aktualisiert.", "warn");
           }}
         />
+
+        {/* Stil & kleine Design-Effekte */}
+        <div
+          className="mt-1 border-t pt-4"
+          style={{ borderColor: "var(--border)" }}
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[13px] font-medium">Stil &amp; Effekte</div>
+              <div className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+                Farbverläufe, Balken-Animationen und dezente Akzente (GPU-schonend).
+              </div>
+            </div>
+            {/* Live-Vorschau-Balken */}
+            <div className="flex w-44 items-center gap-2">
+              <div
+                className="h-2 flex-1 overflow-hidden rounded-full"
+                style={{ background: "var(--bg-subtle)" }}
+              >
+                <div
+                  className="planer-bar h-full w-[78%] rounded-full"
+                  style={{ background: "var(--accent)" }}
+                />
+              </div>
+              <span
+                className="text-[11px] font-medium tabular-nums"
+                style={{ color: "var(--text-muted)" }}
+              >
+                Vorschau
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-[12.5px] font-medium">Fächer- &amp; Notenbalken</div>
+                <div className="text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                  Einfarbig schlicht oder mit Verlauf von Akzent zu Highlight.
+                </div>
+              </div>
+              <SegmentedControl
+                size="sm"
+                options={[
+                  { value: "solid" as const, label: "Schlicht" },
+                  { value: "gradient" as const, label: "Farbverlauf" },
+                ]}
+                value={s.bar_style ?? "solid"}
+                onChange={(val) => updateSetting("bar_style", val)}
+              />
+            </div>
+
+            {(
+              [
+                {
+                  key: "bar_animation" as const,
+                  label: "Balken-Animation",
+                  desc: "Sanftes Einblenden und dezenter Licht-Shimmer.",
+                  checked: Boolean(s.bar_animation),
+                },
+                {
+                  key: "accent_glow" as const,
+                  label: "Akzent-Leuchten (Glow)",
+                  desc: "Subtiler Farbschein an Balken und Fokus-Karte.",
+                  checked: Boolean(s.accent_glow),
+                },
+                {
+                  key: "card_accent_strip" as const,
+                  label: "Farbstreifen auf Fokus-Karte",
+                  desc: "Schlanke 2-px-Linie im Akzent-Verlauf oben an der Karte.",
+                  checked: Boolean(s.card_accent_strip),
+                },
+              ] as const
+            ).map((opt) => (
+              <label
+                key={opt.key}
+                className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border px-3 py-2.5 transition-colors hover:bg-[var(--bg-subtle)]"
+                style={{
+                  borderColor: "var(--border)",
+                  background: opt.checked ? "var(--accent-soft)" : "transparent",
+                }}
+              >
+                <div>
+                  <div className="text-[12.5px] font-medium">{opt.label}</div>
+                  <div className="text-[11.5px]" style={{ color: "var(--text-muted)" }}>
+                    {opt.desc}
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={opt.checked}
+                  onChange={(e) => updateSetting(opt.key, e.target.checked)}
+                  className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
       </section>
 
       {/* Warnschwellen */}

@@ -48,6 +48,7 @@ import type {
 interface DashboardPageProps {
   onNavigate: (page: PageId) => void;
   onSelectSubject?: (fach: string) => void;
+  onSelectTermin?: (terminId: number) => void;
 }
 
 const WIDGET_LABELS: Record<DashboardModuleId, string> = {
@@ -107,13 +108,40 @@ const TYPE_OPTIONS = [
   { value: "Test", label: "Test" },
   { value: "Abgabe", label: "Abgabe" },
   { value: "Referat", label: "Referat" },
+  { value: "Hausaufgabe", label: "Hausaufgabe" },
+  { value: "Veranstaltung", label: "Veranstaltung" },
   { value: "Erinnerung", label: "Erinnerung" },
   { value: "Bemerkung", label: "Bemerkung" },
 ];
 
+function getNextLabelForType(typ: string): string {
+  switch (typ.trim().toLowerCase()) {
+    case "klausur":
+    case "klassenarbeit":
+      return "Nächste Klausur";
+    case "test":
+      return "Nächster Test";
+    case "referat":
+      return "Nächstes Referat";
+    case "hausaufgabe":
+      return "Nächste Hausaufgabe";
+    case "abgabe":
+      return "Nächste Abgabe";
+    case "erinnerung":
+      return "Nächste Erinnerung";
+    case "bemerkung":
+      return "Nächste Bemerkung";
+    case "veranstaltung":
+      return "Nächste Veranstaltung";
+    default:
+      return typ.trim() ? `Nächster Termin · ${typ.trim()}` : "Nächster Termin";
+  }
+}
+
 export function DashboardPage({
   onNavigate,
   onSelectSubject,
+  onSelectTermin,
 }: DashboardPageProps) {
   const { data, isPreviewData, updateSetting, showToast } = usePlaner();
   const {
@@ -268,10 +296,12 @@ export function DashboardPage({
         label: focus.customLabel?.trim() || "Mein Fokus",
         badge: null as string | null,
         value: focus.customValue?.trim() || "Frei anpassbar",
-        sub:
+        topic: null as string | null,
+        meta:
           focus.customSub?.trim() ||
           "Klicke auf das Symbol oben rechts zum Bearbeiten.",
         isReminder: false,
+        terminId: null as number | null,
       };
     }
 
@@ -284,13 +314,18 @@ export function DashboardPage({
         reminders.find((x) => x.termin.typ.toLowerCase() === "erinnerung") ??
         reminders[0];
       return {
-        label: "Erinnerung",
+        label: best ? getNextLabelForType(best.termin.typ) : "Nächste Erinnerung",
         badge: best ? formatCountdown(best.days) : null,
         value: best ? best.termin.titel : "Keine Erinnerung",
-        sub: best
-          ? `${best.termin.typ}${best.termin.start ? ` · ${best.termin.start}` : ""} · ${formatShortDate(best.termin.datum)}`
+        topic:
+          best && best.termin.fach && best.termin.fach !== "Allgemein"
+            ? best.termin.fach
+            : null,
+        meta: best
+          ? `${formatShortDate(best.termin.datum)}${best.termin.start ? ` · ${best.termin.start} Uhr` : ""}`
           : "Alles erledigt – keine offene Erinnerung.",
         isReminder: true,
+        terminId: best ? best.termin.id : null,
       };
     }
 
@@ -299,13 +334,17 @@ export function DashboardPage({
         (x) => x.termin.fach.toLowerCase() === focus.subject!.toLowerCase()
       );
       return {
-        label: `Fokus · ${focus.subject}`,
+        label: match
+          ? `${getNextLabelForType(match.termin.typ)} · ${focus.subject}`
+          : `Fokus · ${focus.subject}`,
         badge: match ? formatCountdown(match.days) : null,
         value: match ? match.termin.titel : "Kein Termin",
-        sub: match
-          ? `${match.termin.typ} · ${formatShortDate(match.termin.datum)}${match.termin.start ? ` · ${match.termin.start}` : ""}`
+        topic: match ? match.termin.typ : null,
+        meta: match
+          ? `${formatShortDate(match.termin.datum)}${match.termin.start ? ` · ${match.termin.start} Uhr` : ""}`
           : `Aktuell nichts Offenes in ${focus.subject}.`,
-        isReminder: false,
+        isReminder: match?.termin.typ.toLowerCase() === "erinnerung",
+        terminId: match ? match.termin.id : null,
       };
     }
 
@@ -313,33 +352,47 @@ export function DashboardPage({
       const match = sortedFuture.find(
         (x) => x.termin.typ.toLowerCase() === focus.typeFilter!.toLowerCase()
       );
+      const hasFach =
+        match && match.termin.fach && match.termin.fach !== "Allgemein";
       return {
-        label: `Nächste/r ${focus.typeFilter}`,
+        label: getNextLabelForType(focus.typeFilter),
         badge: match ? formatCountdown(match.days) : null,
-        value: match ? match.termin.fach : "Keine geplant",
-        sub: match
-          ? `${match.termin.titel} · ${formatShortDate(match.termin.datum)}`
+        value: match
+          ? hasFach
+            ? match.termin.fach
+            : match.termin.titel
+          : "Keine geplant",
+        topic: match && hasFach ? match.termin.titel : null,
+        meta: match
+          ? `${formatShortDate(match.termin.datum)}${match.termin.start ? ` · ${match.termin.start} Uhr` : ""}`
           : `Keine offenen Einträge vom Typ „${focus.typeFilter}“.`,
         isReminder: match?.termin.typ.toLowerCase() === "erinnerung",
+        terminId: match ? match.termin.id : null,
       };
     }
 
     if (metrics.nextExam) {
+      const t = metrics.nextExam.termin;
+      const hasFach = t.fach && t.fach !== "Allgemein";
       return {
-        label: "Nächste Klausur",
+        label: getNextLabelForType(t.typ),
         badge: formatCountdown(metrics.nextExam.days),
-        value: metrics.nextExam.termin.fach,
-        sub: `${metrics.nextExam.termin.typ} · ${formatShortDate(metrics.nextExam.termin.datum)}${metrics.nextExam.termin.start ? ` · ${metrics.nextExam.termin.start}` : ""}`,
-        isReminder: false,
+        value: hasFach ? t.fach : t.titel,
+        topic: hasFach && t.titel && t.titel !== t.fach ? t.titel : null,
+        meta: `${formatShortDate(t.datum)}${t.start ? ` · ${t.start} Uhr` : ""}${t.stunde && t.stunde !== "Zeit" ? ` · ${t.stunde}. Std.` : ""}`,
+        isReminder: t.typ.toLowerCase() === "erinnerung",
+        terminId: t.id,
       };
     }
 
     return {
-      label: "Nächste Klausur",
+      label: "Nächster Termin",
       badge: null,
-      value: "Keine geplant",
-      sub: "Kein wichtiger Termin offen.",
+      value: "Alles frei",
+      topic: null,
+      meta: "Keine Klausur, kein Test und kein Referat offen.",
       isReminder: false,
+      terminId: null,
     };
   }, [focus, data.termine, metrics.nextExam]);
 
@@ -686,61 +739,109 @@ export function DashboardPage({
         );
       }
 
-      case "kpi_focus":
+      case "kpi_focus": {
+        const isClickable = !arrangeMode && (focusCard.terminId !== null || focus.mode !== "custom");
+        const handleOpenFocusCard = () => {
+          if (arrangeMode || focusOpen) return;
+          if (focusCard.terminId !== null && onSelectTermin) {
+            onSelectTermin(focusCard.terminId);
+          } else if (focus.mode !== "custom") {
+            onNavigate("planer");
+          }
+        };
         return (
           <div
             ref={popoverRef}
-            className="relative flex flex-1 flex-col justify-between p-4"
+            onClick={handleOpenFocusCard}
+            role={isClickable ? "button" : undefined}
+            tabIndex={isClickable ? 0 : undefined}
+            onKeyDown={(e) => {
+              if (isClickable && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                handleOpenFocusCard();
+              }
+            }}
+            className={`planer-focus-card group relative flex flex-1 flex-col justify-between overflow-visible transition-all duration-150 ${
+              isClickable ? "cursor-pointer rounded-xl hover:bg-[var(--bg-subtle)]/40" : ""
+            }`}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-medium tracking-[0.04em] uppercase"
+            <div className="planer-accent-strip overflow-hidden rounded-t-xl" />
+            <div className="flex flex-1 flex-col justify-between p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px] font-semibold tracking-[0.04em] uppercase"
+                  style={{
+                    color: focusCard.terminId !== null ? "var(--highlight)" : "var(--text-muted)",
+                  }}
+                >
+                  {focusCard.isReminder ? (
+                    <Bell className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">{focusCard.label}</span>
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {focusCard.badge && (
+                    <span
+                      className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums"
+                      style={{
+                        background: "var(--highlight-soft)",
+                        color: "var(--highlight)",
+                      }}
+                    >
+                      {focusCard.badge}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setFocusOpen((o) => !o);
+                    }}
+                    title="Fokus-Karte anpassen"
+                    className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <SlidersHorizontal className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-3 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="truncate text-[21px] font-semibold tracking-[-0.025em] leading-tight">
+                    {focusCard.value}
+                  </div>
+                  {isClickable && (
+                    <ArrowUpRight
+                      className="h-4 w-4 shrink-0 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                      style={{ color: "var(--highlight)" }}
+                    />
+                  )}
+                </div>
+                {focusCard.topic && (
+                  <div
+                    className="mt-0.5 truncate text-[13px] font-medium"
+                    style={{ color: "var(--text-secondary)" }}
+                  >
+                    {focusCard.topic}
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="mt-2.5 flex items-center gap-1.5 truncate text-[12px] tabular-nums"
                 style={{ color: "var(--text-muted)" }}
               >
-                {focusCard.isReminder && (
-                  <Bell
-                    className="h-3 w-3 shrink-0"
-                    style={{ color: "var(--highlight)" }}
-                  />
-                )}
-                <span className="truncate">{focusCard.label}</span>
-              </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {focusCard.badge && (
-                  <span
-                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium tabular-nums"
-                    style={{
-                      background: "var(--highlight-soft)",
-                      color: "var(--highlight)",
-                    }}
-                  >
-                    {focusCard.badge}
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setFocusOpen((o) => !o)}
-                  title="Fokus-Karte anpassen"
-                  className="flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-[var(--bg-hover)]"
-                  style={{ color: "var(--text-muted)" }}
-                >
-                  <SlidersHorizontal className="h-3 w-3" />
-                </button>
+                <Clock className="h-3 w-3 shrink-0 opacity-75" />
+                <span className="truncate">{focusCard.meta}</span>
               </div>
             </div>
 
-            <div className="mt-2.5 truncate text-[20px] font-semibold tracking-[-0.02em] leading-tight">
-              {focusCard.value}
-            </div>
-            <p
-              className="mt-1.5 truncate text-[12px]"
-              style={{ color: "var(--text-muted)" }}
-            >
-              {focusCard.sub}
-            </p>
-
             {/* Inline Customizer Popover */}
             <div
+              onClick={(e) => e.stopPropagation()}
               aria-hidden={!focusOpen}
               className={`absolute left-0 right-0 top-[calc(100%+8px)] z-40 origin-top rounded-xl border p-3.5 transition-all duration-180 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 focusOpen
@@ -846,6 +947,8 @@ export function DashboardPage({
                 <div className="mt-3 space-y-2">
                   <input
                     type="text"
+                    lang="de"
+                    spellCheck={true}
                     placeholder="Überschrift (z. B. Abi-Countdown)"
                     value={focus.customLabel ?? ""}
                     onChange={(e) => setFocus({ customLabel: e.target.value })}
@@ -858,6 +961,8 @@ export function DashboardPage({
                   />
                   <input
                     type="text"
+                    lang="de"
+                    spellCheck={true}
                     placeholder="Hauptwert (z. B. 64 Tage)"
                     value={focus.customValue ?? ""}
                     onChange={(e) => setFocus({ customValue: e.target.value })}
@@ -870,6 +975,8 @@ export function DashboardPage({
                   />
                   <input
                     type="text"
+                    lang="de"
+                    spellCheck={true}
                     placeholder="Untertitel (optional)"
                     value={focus.customSub ?? ""}
                     onChange={(e) => setFocus({ customSub: e.target.value })}
@@ -897,6 +1004,7 @@ export function DashboardPage({
             </div>
           </div>
         );
+      }
 
       case "kpi_warn": {
         const hasLowGrade = gradeWarnings.length > 0;
@@ -1149,7 +1257,7 @@ export function DashboardPage({
                       style={{ background: "var(--bg-subtle)" }}
                     >
                       <div
-                        className="h-full rounded-full transition-[width] duration-300"
+                        className={`planer-bar h-full rounded-full transition-[width] duration-300 ${s.critical ? "planer-bar-critical" : ""}`}
                         style={{ width: `${pct}%`, background: barColor }}
                       />
                     </div>

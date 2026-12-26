@@ -278,3 +278,94 @@ main {
 .safe-bottom {
   padding-bottom: max(0.5rem, var(--safe-bottom));
 }
+
+/* === Optionale Design-Spielereien (Gradient-Balken, Shimmer, Glow, Akzentstreifen) === */
+@keyframes barShimmer {
+  0% {
+    transform: translate3d(-120%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+@keyframes barGrowIn {
+  from {
+    transform: scaleX(0);
+    opacity: 0.6;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.planer-bar {
+  position: relative;
+  overflow: hidden;
+  transform-origin: left center;
+}
+
+:root[data-bar-style="gradient"] .planer-bar:not(.planer-bar-critical) {
+  background: linear-gradient(90deg, var(--accent) 0%, var(--highlight) 100%) !important;
+}
+
+:root[data-bar-style="gradient"] .planer-bar.planer-bar-critical {
+  background: linear-gradient(
+    90deg,
+    var(--warn) 0%,
+    color-mix(in srgb, var(--warn) 72%, #fb923c) 100%
+  ) !important;
+}
+
+:root[data-bar-anim="on"] .planer-bar {
+  animation: barGrowIn 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-bar-anim="on"] .planer-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.34) 50%,
+    transparent 100%
+  );
+  animation: barShimmer 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+:root[data-glow="on"] .planer-bar:not(.planer-bar-critical) {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+:root[data-glow="on"] .planer-bar.planer-bar-critical {
+  box-shadow: 0 0 10px color-mix(in srgb, var(--warn) 42%, transparent);
+}
+
+:root[data-glow="on"] .planer-focus-card:hover {
+  box-shadow:
+    var(--shadow-card),
+    0 0 0 1px color-mix(in srgb, var(--highlight) 35%, transparent),
+    0 8px 24px -8px color-mix(in srgb, var(--highlight) 28%, transparent);
+}
+
+.planer-accent-strip {
+  display: none;
+}
+
+:root[data-accent-strip="on"] .planer-accent-strip {
+  display: block;
+  height: 2px;
+  width: 100%;
+  background: linear-gradient(90deg, var(--accent) 0%, var(--highlight) 100%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-bar-anim="on"] .planer-bar,
+  :root[data-bar-anim="on"] .planer-bar::after {
+    animation: none;
+  }
+}
