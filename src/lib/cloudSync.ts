@@ -34,6 +34,10 @@ export interface CloudSyncPayload {
   bar_animation?: boolean;
   accent_glow?: boolean;
   card_accent_strip?: boolean;
+  avg_gradient_text?: boolean;
+  avg_ring?: boolean;
+  card_hover_lift?: boolean;
+  live_pulse_dot?: boolean;
   noten: NoteEntry[];
   termine: Termin[];
 }
@@ -114,6 +118,10 @@ export function buildCloudSyncPayload(data: PlanerData): CloudSyncPayload {
     bar_animation: Boolean(s.bar_animation),
     accent_glow: Boolean(s.accent_glow),
     card_accent_strip: Boolean(s.card_accent_strip),
+    avg_gradient_text: Boolean(s.avg_gradient_text),
+    avg_ring: Boolean(s.avg_ring),
+    card_hover_lift: Boolean(s.card_hover_lift),
+    live_pulse_dot: Boolean(s.live_pulse_dot),
     noten: data.noten ?? [],
     termine: data.termine ?? [],
   };
@@ -147,6 +155,10 @@ export function normalizeCloudSignature(payload: CloudSyncPayload): string {
     bar_animation: Boolean(payload.bar_animation),
     accent_glow: Boolean(payload.accent_glow),
     card_accent_strip: Boolean(payload.card_accent_strip),
+    avg_gradient_text: Boolean(payload.avg_gradient_text),
+    avg_ring: Boolean(payload.avg_ring),
+    card_hover_lift: Boolean(payload.card_hover_lift),
+    live_pulse_dot: Boolean(payload.live_pulse_dot),
     noten: payload.noten ?? [],
     termine: payload.termine ?? [],
   });

@@ -214,6 +214,7 @@ export function SettingsPage() {
   const s = data.einstellungen;
 
   const [openCard, setOpenCard] = useState<ConnectionKey | null>(null);
+  const [googleColorsOpen, setGoogleColorsOpen] = useState(false);
   const toggleCard = (key: ConnectionKey) =>
     setOpenCard((prev) => (prev === key ? null : key));
 
@@ -755,86 +756,6 @@ export function SettingsPage() {
                 </div>
               )}
 
-              {/* Anpassbare Google-Kalender-Farben für alle Typen */}
-              <div
-                className="rounded-lg border p-3"
-                style={{
-                  background: "var(--bg-surface)",
-                  borderColor: "var(--border)",
-                }}
-              >
-                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[12px] font-semibold" style={{ color: "var(--text-primary)" }}>
-                      Farben im Google Kalender
-                    </div>
-                    <div className="text-[11px]" style={{ color: "var(--text-muted)" }}>
-                      Wähle die Google-Kalender-Farbe für Stunden, Pausen, Klausuren, Referate &amp; Hausaufgaben.
-                    </div>
-                  </div>
-                  {s.google_colors && Object.keys(s.google_colors).length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => updateSetting("google_colors", {})}
-                      className="rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
-                      style={{
-                        borderColor: "var(--border)",
-                        color: "var(--text-secondary)",
-                      }}
-                    >
-                      Standard
-                    </button>
-                  )}
-                </div>
-
-                <div className="divide-y" style={{ borderColor: "var(--border)" }}>
-                  {GOOGLE_COLOR_CATEGORIES.map((cat) => {
-                    const activeId = resolveGoogleColorId(s.google_colors, cat.key);
-                    return (
-                      <div
-                        key={cat.key}
-                        className="flex flex-wrap items-center justify-between gap-2 py-2"
-                        style={{ borderColor: "var(--border)" }}
-                      >
-                        <span className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
-                          {cat.label}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {GOOGLE_COLOR_PALETTE.map((col) => {
-                            const selected = activeId === col.id;
-                            return (
-                              <button
-                                key={col.id}
-                                type="button"
-                                title={col.label}
-                                aria-label={`${cat.label}: ${col.label}`}
-                                onClick={() =>
-                                  updateSetting("google_colors", {
-                                    ...(s.google_colors ?? {}),
-                                    [cat.key]: col.id,
-                                  })
-                                }
-                                className="flex h-5 w-5 items-center justify-center rounded-full transition-transform hover:scale-110"
-                                style={{
-                                  background: col.hex,
-                                  boxShadow: selected
-                                    ? "0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--text-primary)"
-                                    : "inset 0 0 0 1px rgba(0,0,0,0.18)",
-                                }}
-                              >
-                                {selected && (
-                                  <Check className="h-3 w-3 text-[#111318]" strokeWidth={3} />
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
               {!googleState.hasCredentials && !googleState.connected && (
                 <div className="flex flex-wrap items-center gap-2 text-[11.5px]" style={{ color: "var(--text-muted)" }}>
                   <span>Einmalig nötig:</span>
@@ -987,23 +908,44 @@ export function SettingsPage() {
                 Farbverläufe, Balken-Animationen und dezente Akzente (GPU-schonend).
               </div>
             </div>
-            {/* Live-Vorschau-Balken */}
-            <div className="flex w-44 items-center gap-2">
+            {/* Live-Vorschau */}
+            <div
+              className="planer-lift-card flex items-center gap-3 rounded-lg border px-3 py-2"
+              style={{
+                borderColor: "var(--border)",
+                background: "var(--bg-app)",
+              }}
+            >
               <div
-                className="h-2 flex-1 overflow-hidden rounded-full"
-                style={{ background: "var(--bg-subtle)" }}
+                className="planer-avg-ring h-9 w-9"
+                style={{
+                  background: "conic-gradient(var(--accent) 0% 76%, var(--slider-track) 76% 100%)",
+                }}
               >
                 <div
-                  className="planer-bar h-full w-[78%] rounded-full"
-                  style={{ background: "var(--accent)" }}
-                />
+                  className="flex h-full w-full items-center justify-center rounded-full text-[9.5px] font-bold tabular-nums"
+                  style={{ background: "var(--bg-app)" }}
+                >
+                  11,4
+                </div>
               </div>
-              <span
-                className="text-[11px] font-medium tabular-nums"
-                style={{ color: "var(--text-muted)" }}
-              >
-                Vorschau
-              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="planer-pulse-dot" aria-hidden="true" />
+                  <span className="planer-avg-num text-[14px] font-bold tabular-nums">
+                    Ø 11,4
+                  </span>
+                </div>
+                <div
+                  className="mt-1 h-1.5 w-32 overflow-hidden rounded-full"
+                  style={{ background: "var(--bg-subtle)" }}
+                >
+                  <div
+                    className="planer-bar h-full w-[78%] rounded-full"
+                    style={{ background: "var(--accent)" }}
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1046,6 +988,30 @@ export function SettingsPage() {
                   desc: "Schlanke 2-px-Linie im Akzent-Verlauf oben an der Karte.",
                   checked: Boolean(s.card_accent_strip),
                 },
+                {
+                  key: "avg_gradient_text" as const,
+                  label: "Verlaufs-Ziffern (Gesamtschnitt)",
+                  desc: "Stellt den Schnitt im Verlauf von Akzent zu Highlight dar.",
+                  checked: Boolean(s.avg_gradient_text),
+                },
+                {
+                  key: "avg_ring" as const,
+                  label: "Schnitt-Ring (CSS)",
+                  desc: "Kompakter Fortschrittsring direkt neben dem Gesamtschnitt.",
+                  checked: Boolean(s.avg_ring),
+                },
+                {
+                  key: "card_hover_lift" as const,
+                  label: "Sanftes Karten-Lift & Kante",
+                  desc: "Leichtes Anheben & dezente Akzent-Kante beim Überfahren.",
+                  checked: Boolean(s.card_hover_lift),
+                },
+                {
+                  key: "live_pulse_dot" as const,
+                  label: "Live-Status-Punkt",
+                  desc: "Dezenter Puls bei Terminen in den nächsten 3 Tagen.",
+                  checked: Boolean(s.live_pulse_dot),
+                },
               ] as const
             ).map((opt) => (
               <label
@@ -1071,6 +1037,120 @@ export function SettingsPage() {
               </label>
             ))}
           </div>
+        </div>
+        {/* Separat ausklappbare Karte: Google-Kalender-Farben */}
+        <div
+          className="mt-4 rounded-xl border"
+          style={{
+            borderColor: googleColorsOpen ? "var(--accent-border)" : "var(--border)",
+            background: "var(--bg-app)",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setGoogleColorsOpen((v) => !v)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]"
+          >
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium">
+                Farben im Google Kalender
+              </div>
+              <div className="text-[12px]" style={{ color: "var(--text-muted)" }}>
+                11 Kategorien für Stunden, Pausen, Ausfall, Klausuren, Referate &amp; Hausaufgaben.
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span className="hidden items-center gap-1 sm:flex" aria-hidden="true">
+                {["school", "klausur", "referat", "hausaufgabe"].map((k) => {
+                  const id = resolveGoogleColorId(s.google_colors, k);
+                  const hex = GOOGLE_COLOR_PALETTE.find((c) => c.id === id)?.hex ?? "#5484ed";
+                  return (
+                    <span
+                      key={k}
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ background: hex }}
+                    />
+                  );
+                })}
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform duration-200 ${
+                  googleColorsOpen ? "rotate-180" : ""
+                }`}
+                style={{ color: "var(--text-muted)" }}
+              />
+            </div>
+          </button>
+
+          {googleColorsOpen && (
+            <div
+              className="border-t px-4 py-3"
+              style={{ borderColor: "var(--border)" }}
+            >
+              {s.google_colors && Object.keys(s.google_colors).length > 0 && (
+                <div className="mb-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => updateSetting("google_colors", {})}
+                    className="rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      borderColor: "var(--border)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    Auf Standard zurücksetzen
+                  </button>
+                </div>
+              )}
+
+              <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+                {GOOGLE_COLOR_CATEGORIES.map((cat) => {
+                  const activeId = resolveGoogleColorId(s.google_colors, cat.key);
+                  return (
+                    <div
+                      key={cat.key}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <span className="text-[12px] font-medium" style={{ color: "var(--text-secondary)" }}>
+                        {cat.label}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {GOOGLE_COLOR_PALETTE.map((col) => {
+                          const selected = activeId === col.id;
+                          return (
+                            <button
+                              key={col.id}
+                              type="button"
+                              title={col.label}
+                              aria-label={`${cat.label}: ${col.label}`}
+                              onClick={() =>
+                                updateSetting("google_colors", {
+                                  ...(s.google_colors ?? {}),
+                                  [cat.key]: col.id,
+                                })
+                              }
+                              className="flex h-5 w-5 items-center justify-center rounded-full transition-transform hover:scale-110"
+                              style={{
+                                background: col.hex,
+                                boxShadow: selected
+                                  ? "0 0 0 2px var(--bg-surface), 0 0 0 3.5px var(--text-primary)"
+                                  : "inset 0 0 0 1px rgba(0,0,0,0.18)",
+                              }}
+                            >
+                              {selected && (
+                                <Check className="h-3 w-3 text-[#111318]" strokeWidth={3} />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

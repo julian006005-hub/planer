@@ -137,6 +137,10 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
     root.dataset.barAnim = data.einstellungen.bar_animation ? "on" : "off";
     root.dataset.glow = data.einstellungen.accent_glow ? "on" : "off";
     root.dataset.accentStrip = data.einstellungen.card_accent_strip ? "on" : "off";
+    root.dataset.avgGrad = data.einstellungen.avg_gradient_text ? "on" : "off";
+    root.dataset.avgRing = data.einstellungen.avg_ring ? "on" : "off";
+    root.dataset.hoverLift = data.einstellungen.card_hover_lift ? "on" : "off";
+    root.dataset.livePulse = data.einstellungen.live_pulse_dot ? "on" : "off";
   }, [
     resolvedTheme,
     data.einstellungen.accent_color,
@@ -146,6 +150,10 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
     data.einstellungen.bar_animation,
     data.einstellungen.accent_glow,
     data.einstellungen.card_accent_strip,
+    data.einstellungen.avg_gradient_text,
+    data.einstellungen.avg_ring,
+    data.einstellungen.card_hover_lift,
+    data.einstellungen.live_pulse_dot,
   ]);
 
   useEffect(() => {
@@ -382,6 +390,10 @@ export function PlanerProvider({ children }: { children: ReactNode }) {
             bar_animation: payload.bar_animation ?? s.bar_animation,
             accent_glow: payload.accent_glow ?? s.accent_glow,
             card_accent_strip: payload.card_accent_strip ?? s.card_accent_strip,
+            avg_gradient_text: payload.avg_gradient_text ?? s.avg_gradient_text,
+            avg_ring: payload.avg_ring ?? s.avg_ring,
+            card_hover_lift: payload.card_hover_lift ?? s.card_hover_lift,
+            live_pulse_dot: payload.live_pulse_dot ?? s.live_pulse_dot,
             // Lokale Passwörter & gerätespezifische Werte bleiben strikt unangetastet!
             vp_pass: s.vp_pass,
             cevex_pass: s.cevex_pass,

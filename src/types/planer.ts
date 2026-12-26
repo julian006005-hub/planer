@@ -126,6 +126,10 @@ export interface PlanerSettings {
   bar_animation?: boolean;
   accent_glow?: boolean;
   card_accent_strip?: boolean;
+  avg_gradient_text?: boolean;
+  avg_ring?: boolean;
+  card_hover_lift?: boolean;
+  live_pulse_dot?: boolean;
   cloud_sync_enabled?: boolean;
   saved_connections?: {
     google_email?: string;

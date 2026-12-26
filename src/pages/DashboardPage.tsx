@@ -11,6 +11,7 @@ import {
   EyeOff,
   GripVertical,
   LayoutGrid,
+  MapPin,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CleanSelect } from "../components/CleanSelect";
+import { registerBackHandler } from "../lib/backStack";
 import {
   buildDayTimeline,
   formatCourseDisplay,
@@ -178,6 +180,7 @@ export function DashboardPage({
   }, [widgets]);
 
   const [focusOpen, setFocusOpen] = useState(false);
+  const [infoTerminId, setInfoTerminId] = useState<number | null>(null);
   const [arrangeMode, setArrangeMode] = useState(false);
   const [draggingId, setDraggingId] = useState<DashboardModuleId | null>(null);
   const [dragOverId, setDragOverId] = useState<DashboardModuleId | null>(null);
@@ -218,6 +221,30 @@ export function DashboardPage({
       document.removeEventListener("keydown", onKey);
     };
   }, [focusOpen]);
+
+  useEffect(() => {
+    if (infoTerminId === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setInfoTerminId(null);
+    };
+    document.addEventListener("keydown", onKey);
+    const unreg = registerBackHandler(() => {
+      setInfoTerminId(null);
+      return true;
+    });
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      unreg();
+    };
+  }, [infoTerminId]);
+
+  const infoTermin = useMemo(
+    () =>
+      infoTerminId !== null
+        ? data.termine.find((t) => t.id === infoTerminId) ?? null
+        : null,
+    [infoTerminId, data.termine]
+  );
 
   const today = useMemo(() => new Date(), []);
   const todayIso = toIsoDate(today);
@@ -302,6 +329,7 @@ export function DashboardPage({
           "Klicke auf das Symbol oben rechts zum Bearbeiten.",
         isReminder: false,
         terminId: null as number | null,
+        days: null as number | null,
       };
     }
 
@@ -326,6 +354,7 @@ export function DashboardPage({
           : "Alles erledigt – keine offene Erinnerung.",
         isReminder: true,
         terminId: best ? best.termin.id : null,
+        days: best ? best.days : null,
       };
     }
 
@@ -345,6 +374,7 @@ export function DashboardPage({
           : `Aktuell nichts Offenes in ${focus.subject}.`,
         isReminder: match?.termin.typ.toLowerCase() === "erinnerung",
         terminId: match ? match.termin.id : null,
+        days: match ? match.days : null,
       };
     }
 
@@ -368,6 +398,7 @@ export function DashboardPage({
           : `Keine offenen Einträge vom Typ „${focus.typeFilter}“.`,
         isReminder: match?.termin.typ.toLowerCase() === "erinnerung",
         terminId: match ? match.termin.id : null,
+        days: match ? match.days : null,
       };
     }
 
@@ -382,6 +413,7 @@ export function DashboardPage({
         meta: `${formatShortDate(t.datum)}${t.start ? ` · ${t.start} Uhr` : ""}${t.stunde && t.stunde !== "Zeit" ? ` · ${t.stunde}. Std.` : ""}`,
         isReminder: t.typ.toLowerCase() === "erinnerung",
         terminId: t.id,
+        days: metrics.nextExam.days,
       };
     }
 
@@ -393,6 +425,7 @@ export function DashboardPage({
       meta: "Keine Klausur, kein Test und kein Referat offen.",
       isReminder: false,
       terminId: null,
+      days: null,
     };
   }, [focus, data.termine, metrics.nextExam]);
 
@@ -678,7 +711,9 @@ export function DashboardPage({
         const pct = avgVal !== null ? Math.max(0, Math.min(100, (avgVal / 15) * 100)) : 0;
         const limitPct = Math.max(0, Math.min(100, (warn_notenpunkte / 15) * 100));
         return (
-          <div className="flex flex-1 flex-col justify-between p-4">
+          <div className="flex flex-1 flex-col overflow-hidden rounded-xl">
+            <div className="planer-accent-strip" />
+            <div className="flex flex-1 flex-col justify-between p-4">
             <div className="flex items-center justify-between gap-2">
               <span
                 className="text-[11px] font-medium tracking-[0.04em] uppercase"
@@ -699,22 +734,39 @@ export function DashboardPage({
               )}
             </div>
 
-            <div className="mt-2.5 flex items-baseline gap-1.5">
-              <span
-                className="text-[18px] font-medium leading-none"
-                style={{ color: "var(--text-muted)" }}
+            <div className="mt-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-baseline gap-1.5">
+                <span
+                  className="text-[18px] font-medium leading-none"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Ø
+                </span>
+                <span className="planer-avg-num text-[32px] font-semibold tracking-[-0.035em] leading-none tabular-nums">
+                  {avgVal !== null ? avgVal.toFixed(1) : "--"}
+                </span>
+                <span
+                  className="text-[12.5px] font-medium tabular-nums"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  / 15 Pkt
+                </span>
+              </div>
+
+              <div
+                className="planer-avg-ring h-12 w-12"
+                aria-hidden="true"
+                style={{
+                  background: `conic-gradient(var(--accent) 0% ${pct}%, var(--slider-track) ${pct}% 100%)`,
+                }}
               >
-                Ø
-              </span>
-              <span className="text-[32px] font-semibold tracking-[-0.035em] leading-none tabular-nums">
-                {avgVal !== null ? avgVal.toFixed(1) : "--"}
-              </span>
-              <span
-                className="text-[12.5px] font-medium tabular-nums"
-                style={{ color: "var(--text-muted)" }}
-              >
-                / 15 Pkt
-              </span>
+                <div
+                  className="flex h-full w-full items-center justify-center rounded-full text-[11px] font-semibold tabular-nums"
+                  style={{ background: "var(--bg-surface)" }}
+                >
+                  {avgVal !== null ? avgVal.toFixed(1) : "—"}
+                </div>
+              </div>
             </div>
 
             <div
@@ -722,7 +774,7 @@ export function DashboardPage({
               style={{ background: "var(--bg-subtle)" }}
             >
               <div
-                className="h-full rounded-full transition-[width] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                className="planer-bar h-full rounded-full transition-[width] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)]"
                 style={{ width: `${pct}%`, background: "var(--accent)" }}
               />
               <span
@@ -735,18 +787,17 @@ export function DashboardPage({
                 }}
               />
             </div>
+            </div>
           </div>
         );
       }
 
       case "kpi_focus": {
-        const isClickable = !arrangeMode && (focusCard.terminId !== null || focus.mode !== "custom");
+        const isClickable = !arrangeMode && focusCard.terminId !== null;
         const handleOpenFocusCard = () => {
           if (arrangeMode || focusOpen) return;
-          if (focusCard.terminId !== null && onSelectTermin) {
-            onSelectTermin(focusCard.terminId);
-          } else if (focus.mode !== "custom") {
-            onNavigate("planer");
+          if (focusCard.terminId !== null) {
+            setInfoTerminId(focusCard.terminId);
           }
         };
         return (
@@ -774,6 +825,9 @@ export function DashboardPage({
                     color: focusCard.terminId !== null ? "var(--highlight)" : "var(--text-muted)",
                   }}
                 >
+                  {focusCard.days !== null && focusCard.days <= 3 ? (
+                    <span className="planer-pulse-dot" aria-hidden="true" />
+                  ) : null}
                   {focusCard.isReminder ? (
                     <Bell className="h-3.5 w-3.5 shrink-0" />
                   ) : (
@@ -1472,8 +1526,10 @@ export function DashboardPage({
         key={cfg.id}
         data-dashboard-widget={cfg.id}
         className={`relative flex flex-col rounded-xl border ${
-          isResizing ? "" : "transition-all duration-180"
-        } ${overrideSpanClass ?? spanToGridClass(effectiveSpan)}`}
+          !arrangeMode ? "planer-lift-card" : ""
+        } ${isResizing ? "" : "transition-all duration-180"} ${
+          overrideSpanClass ?? spanToGridClass(effectiveSpan)
+        }`}
         style={{
           background: "var(--bg-surface)",
           minHeight: effectiveMinHeight ? `${effectiveMinHeight}px` : undefined,
@@ -1702,6 +1758,211 @@ export function DashboardPage({
           )}
         </div>
       )}
+      {/* Entwurf A: Ruhige Nur-Lesen-Detail-Karte (Modal mittig) für Fokus-Termin */}
+      {infoTermin && (
+        <div
+          className="animate-fade-in fixed inset-0 z-[80] flex items-center justify-center p-4"
+          style={{ background: "rgba(0, 0, 0, 0.45)", backdropFilter: "blur(3px)" }}
+          onClick={() => setInfoTerminId(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Termin-Details"
+            onClick={(e) => e.stopPropagation()}
+            className="animate-slide-up-soft w-full max-w-md overflow-hidden rounded-2xl border"
+            style={{
+              background: "var(--bg-surface)",
+              borderColor: "var(--border-strong)",
+              boxShadow: "var(--shadow-pop)",
+            }}
+          >
+            <div className="planer-accent-strip" />
+            <div className="space-y-4 p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
+                    <span
+                      className="rounded-md px-2 py-0.5 font-semibold"
+                      style={{
+                        background: "var(--highlight-soft)",
+                        color: "var(--highlight)",
+                      }}
+                    >
+                      {infoTermin.typ}
+                    </span>
+                    {(() => {
+                      const d = daysUntil(infoTermin.datum);
+                      if (d === null) return null;
+                      return (
+                        <span
+                          className="font-medium tabular-nums"
+                          style={{ color: "var(--text-muted)" }}
+                        >
+                          {formatCountdown(d)}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <h2 className="mt-2 break-words text-[20px] font-semibold tracking-[-0.02em] leading-tight">
+                    {infoTermin.fach && infoTermin.fach !== "Allgemein"
+                      ? infoTermin.fach
+                      : infoTermin.titel}
+                  </h2>
+                  {infoTermin.fach &&
+                    infoTermin.fach !== "Allgemein" &&
+                    infoTermin.titel &&
+                    infoTermin.titel !== infoTermin.fach && (
+                      <p
+                        className="mt-0.5 break-words text-[13.5px]"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {infoTermin.titel}
+                      </p>
+                    )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setInfoTerminId(null)}
+                  aria-label="Schließen"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    background: "var(--bg-subtle)",
+                    borderColor: "var(--border)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div
+                  className="rounded-xl border px-3 py-2.5"
+                  style={{
+                    background: "var(--bg-app)",
+                    borderColor: "var(--border)",
+                  }}
+                >
+                  <div
+                    className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.04em] uppercase"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <Clock className="h-3 w-3" />
+                    Wann
+                  </div>
+                  <div className="mt-1 text-[13px] font-medium tabular-nums">
+                    {formatShortDate(infoTermin.datum)}
+                    {infoTermin.endDatum && infoTermin.endDatum > infoTermin.datum
+                      ? ` – ${formatShortDate(infoTermin.endDatum)}`
+                      : infoTermin.start
+                        ? ` · ${infoTermin.start}${infoTermin.ende ? `–${infoTermin.ende}` : ""} Uhr`
+                        : " · Ganztägig"}
+                  </div>
+                </div>
+
+                <div
+                  className="rounded-xl border px-3 py-2.5"
+                  style={{
+                    background: "var(--bg-app)",
+                    borderColor: "var(--border)",
+                  }}
+                >
+                  <div
+                    className="flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.04em] uppercase"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <MapPin className="h-3 w-3" />
+                    Stunde &amp; Raum
+                  </div>
+                  <div className="mt-1 text-[13px] font-medium">
+                    {[
+                      infoTermin.stunde && infoTermin.stunde !== "Zeit"
+                        ? `${infoTermin.stunde}. Std.`
+                        : "",
+                      infoTermin.raum ? `Raum ${infoTermin.raum}` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "—"}
+                  </div>
+                </div>
+              </div>
+
+              <div
+                className="rounded-xl border p-3.5"
+                style={{
+                  background: "var(--bg-app)",
+                  borderColor: "var(--border)",
+                }}
+              >
+                <div
+                  className="text-[10.5px] font-semibold tracking-[0.04em] uppercase"
+                  style={{ color: "var(--text-muted)" }}
+                >
+                  Notizen
+                </div>
+                <p
+                  className="mt-1.5 whitespace-pre-wrap break-words text-[13px] leading-relaxed"
+                  style={{
+                    color: infoTermin.notiz
+                      ? "var(--text-primary)"
+                      : "var(--text-muted)",
+                  }}
+                >
+                  {infoTermin.notiz || "Keine zusätzlichen Notizen hinterlegt."}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInfoTerminId(null);
+                    onNavigate("planer");
+                  }}
+                  className="inline-flex items-center gap-1 text-[12px] font-medium transition-opacity hover:opacity-80"
+                  style={{ color: "var(--accent)" }}
+                >
+                  Im Kalender
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setInfoTerminId(null)}
+                    className="rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      background: "var(--bg-subtle)",
+                      borderColor: "var(--border)",
+                      color: "var(--text-secondary)",
+                    }}
+                  >
+                    Schließen
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = infoTermin.id;
+                      setInfoTerminId(null);
+                      if (onSelectTermin) {
+                        onSelectTermin(id);
+                      } else {
+                        onNavigate("planer");
+                      }
+                    }}
+                    className="rounded-lg px-3 py-1.5 text-[12px] font-medium text-white transition-opacity hover:opacity-90"
+                    style={{ background: "var(--accent)" }}
+                  >
+                    Bearbeiten
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Schwebende Vorschau beim Ziehen eines Dashboard-Moduls */}
       {ghostDrag && (
         <div

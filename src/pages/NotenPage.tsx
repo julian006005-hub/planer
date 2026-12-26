@@ -708,7 +708,7 @@ export function NotenPage({
   };
 
   return (
-    <div className="relative h-full overflow-y-auto">
+    <div className="stable-scroll relative h-full overflow-y-auto">
       <div className="animate-page-enter mx-auto w-full max-w-[1440px] px-5 pt-6 pb-24 md:px-8 xl:px-12 md:pt-8 md:pb-12">
         {/* Header */}
         <header className="flex flex-wrap items-end justify-between gap-4">

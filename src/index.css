@@ -134,7 +134,8 @@ input[type="range"].clean-range::-moz-range-thumb {
 }
 
 /* Ruhige, schlanke Scrollbars (stabiler Platz verhindert Breiten-Zucken!) */
-main {
+main,
+.stable-scroll {
   scrollbar-gutter: stable;
 }
 
@@ -365,7 +366,70 @@ main {
 
 @media (prefers-reduced-motion: reduce) {
   :root[data-bar-anim="on"] .planer-bar,
-  :root[data-bar-anim="on"] .planer-bar::after {
+  :root[data-bar-anim="on"] .planer-bar::after,
+  :root[data-live-pulse="on"] .planer-pulse-dot {
     animation: none;
   }
+}
+
+/* Verlaufs-Ziffern beim Gesamtschnitt */
+:root[data-avg-grad="on"] .planer-avg-num {
+  background: linear-gradient(90deg, var(--accent) 0%, var(--highlight) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Reiner CSS conic-gradient Schnitt-Ring (ohne SVG/Canvas-Last) */
+.planer-avg-ring {
+  display: none;
+}
+
+:root[data-avg-ring="on"] .planer-avg-ring {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  padding: 3.5px;
+  flex-shrink: 0;
+}
+
+/* Sanftes Karten-Lift & Akzent-Kante beim Hover */
+.planer-lift-card {
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), border-color 170ms ease, box-shadow 170ms ease;
+}
+
+:root[data-hover-lift="on"] .planer-lift-card:hover {
+  transform: translate3d(0, -1.5px, 0);
+  border-color: var(--accent-border) !important;
+  box-shadow:
+    var(--shadow-card),
+    0 10px 26px -14px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Dezenter Live-Status-Punkt bei baldigen Terminen */
+@keyframes planerSoftPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(1.28);
+  }
+}
+
+.planer-pulse-dot {
+  display: none;
+}
+
+:root[data-live-pulse="on"] .planer-pulse-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--highlight);
+  flex-shrink: 0;
+  animation: planerSoftPulse 2.2s ease-in-out infinite;
 }
